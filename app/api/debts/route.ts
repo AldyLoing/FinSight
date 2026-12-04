@@ -13,17 +13,18 @@ export async function GET(req: NextRequest) {
     const withStrategy = query.strategy === 'true';
     const extraPayment = query.extra_payment;
 
-    const { data: debts, error } = await supabase
+    let debtQuery = supabase
       .from('debts')
       .select('*')
       .eq('user_id', user.id)
-      .eq('status', 'active')
       .order('created_at', { ascending: false });
 
+    if (query.include_closed !== 'true') debtQuery = debtQuery.eq('status', 'active');
+    const { data: debts, error } = await debtQuery;
     if (error) throw error;
 
     if (withStrategy && debts && debts.length > 0) {
-      const strategies = compareStrategies(debts, extraPayment);
+      const strategies = compareStrategies(debts.filter(debt => debt.status === 'active'), extraPayment);
       return NextResponse.json({ debts, strategies }, { status: 200 });
     }
 

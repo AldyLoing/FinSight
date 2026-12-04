@@ -8,7 +8,7 @@ interface TableProps {
 export const Table: React.FC<TableProps> = ({ children, className = '' }) => {
   return (
     <div className="overflow-x-auto">
-      <table className={`min-w-full divide-y divide-gray-200 ${className}`}>
+      <table className={`min-w-full divide-y divide-line ${className}`}>
         {children}
       </table>
     </div>
@@ -17,7 +17,7 @@ export const Table: React.FC<TableProps> = ({ children, className = '' }) => {
 
 export const TableHeader: React.FC<TableProps> = ({ children }) => {
   return (
-    <thead className="bg-gray-50">
+    <thead className="bg-paper">
       {children}
     </thead>
   );
@@ -25,7 +25,7 @@ export const TableHeader: React.FC<TableProps> = ({ children }) => {
 
 export const TableBody: React.FC<TableProps> = ({ children }) => {
   return (
-    <tbody className="bg-white divide-y divide-gray-200">
+    <tbody className="bg-surface divide-y divide-line">
       {children}
     </tbody>
   );
@@ -33,7 +33,7 @@ export const TableBody: React.FC<TableProps> = ({ children }) => {
 
 export const TableRow: React.FC<TableProps> = ({ children, className = '' }) => {
   return (
-    <tr className={`hover:bg-gray-50 transition-colors ${className}`}>
+    <tr className={`hover:bg-paper transition-colors ${className}`}>
       {children}
     </tr>
   );
@@ -41,7 +41,7 @@ export const TableRow: React.FC<TableProps> = ({ children, className = '' }) => 
 
 export const TableHead: React.FC<TableProps> = ({ children, className = '' }) => {
   return (
-    <th className={`px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider ${className}`}>
+    <th scope="col" className={`px-3 sm:px-4 py-3 text-left text-xs font-medium text-muted  ${className}`}>
       {children}
     </th>
   );
@@ -49,7 +49,7 @@ export const TableHead: React.FC<TableProps> = ({ children, className = '' }) =>
 
 export const TableCell: React.FC<TableProps> = ({ children, className = '' }) => {
   return (
-    <td className={`px-6 py-4 whitespace-nowrap text-sm text-gray-900 ${className}`}>
+    <td className={`px-3 sm:px-4 py-4  text-sm text-ink ${className}`}>
       {children}
     </td>
   );

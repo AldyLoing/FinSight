@@ -1,13 +1,15 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Inter } from 'next/font/google';
 import './globals.css';
 
 const inter = Inter({ subsets: ['latin'] });
 
 export const metadata: Metadata = {
-  title: 'FinSight - Personal Finance Intelligence',
-  description: 'Advanced personal finance management with AI-powered insights',
+  title: 'FinSight · Buku Kas Modern',
+  description: 'Catat transaksi dan pahami arus kas pribadi.',
 };
+
+export const viewport: Viewport = { interactiveWidget: 'resizes-content' };
 
 export default function RootLayout({
   children,
@@ -15,7 +17,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
+    <html lang="id">
       <body className={inter.className}>{children}</body>
     </html>
   );

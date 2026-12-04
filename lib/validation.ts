@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { monthPattern, validTimezone } from './utils/period';
+import { SUPPORTED_CURRENCIES } from './utils/currency';
 
 const uuid = z.string().uuid();
 const money = z.number().finite();
@@ -73,6 +75,13 @@ export const transactionQuerySchema = z.object({
   from: isoDate.optional(),
   to: isoDate.optional(),
   limit: z.coerce.number().int().min(1).max(500).default(100),
+  before: isoDate.optional(),
+  after_date: z.string().datetime({ offset: true }).optional(),
+  after_id: uuid.optional(),
+  category: shortText.optional(),
+  search: shortText.optional(),
+  kind: z.enum(['income', 'expense', 'transfer']).optional(),
+  actual: z.enum(['true', 'false']).optional(),
 });
 
 // ---------- Budgets ----------
@@ -128,6 +137,7 @@ export const debtUpdateSchema = debtInputSchema.partial().extend({
 
 export const debtQuerySchema = z.object({
   strategy: z.enum(['true', 'false']).optional(),
+  include_closed: z.enum(['true', 'false']).optional(),
   extra_payment: z.coerce.number().finite().min(0).default(0),
 });
 
@@ -137,3 +147,9 @@ export const forecastInputSchema = z.object({
   days: z.number().int().min(7).max(365).optional(),
 });
 
+
+export const dashboardQuerySchema = z.object({
+  month: z.string().regex(monthPattern),
+  timezone: z.string().max(80).refine(validTimezone),
+  currency: currency.refine(value => SUPPORTED_CURRENCIES.some(item => item.code === value)),
+});

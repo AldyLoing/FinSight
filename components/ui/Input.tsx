@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 
 interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   label?: string;
@@ -7,32 +7,21 @@ interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
 }
 
 export const Input = React.forwardRef<HTMLInputElement, InputProps>(
-  ({ label, error, helperText, className = '', ...props }, ref) => {
+  ({ label, error, helperText, className = '', id, ...props }, ref) => {
+    const generatedId = useId();
+    const fieldId = id ?? generatedId;
+    const message = error || helperText;
+    const describedBy = [props['aria-describedby'], message && fieldId + '-message'].filter(Boolean).join(' ');
     return (
-      <div className="w-full">
-        {label && (
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            {label}
-          </label>
-        )}
-        <input
-          ref={ref}
-          className={`w-full px-3 py-2 border rounded-lg text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition-colors ${
-            error ? 'border-red-500' : 'border-gray-300'
-          } ${className}`}
-          {...props}
-        />
-        {error && (
-          <p className="mt-1 text-sm text-red-600">{error}</p>
-        )}
-        {helperText && !error && (
-          <p className="mt-1 text-sm text-gray-500">{helperText}</p>
-        )}
+      <div className="w-full min-w-0">
+        {label && <label htmlFor={fieldId} className="mb-1 block text-sm font-medium">{label}</label>}
+        <input {...props} id={fieldId} ref={ref} className={`field ${className}`}
+          aria-invalid={error ? true : props['aria-invalid']} aria-describedby={describedBy || undefined} />
+        {message && <p id={fieldId + '-message'} className={`mt-1 text-sm ${error ? 'text-danger' : 'text-muted'}`}>{message}</p>}
       </div>
     );
   }
 );
-
 Input.displayName = 'Input';
 
 interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElement> {
@@ -42,33 +31,19 @@ interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElement> {
 }
 
 export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
-  ({ label, error, options, className = '', ...props }, ref) => {
+  ({ label, error, options, className = '', id, ...props }, ref) => {
+    const generatedId = useId();
+    const fieldId = id ?? generatedId;
     return (
-      <div className="w-full">
-        {label && (
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            {label}
-          </label>
-        )}
-        <select
-          ref={ref}
-          className={`w-full px-3 py-2 border rounded-lg text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition-colors ${
-            error ? 'border-red-500' : 'border-gray-300'
-          } ${className}`}
-          {...props}
-        >
-          {options.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
+      <div className="w-full min-w-0">
+        {label && <label htmlFor={fieldId} className="mb-1 block text-sm font-medium">{label}</label>}
+        <select {...props} id={fieldId} ref={ref} className={`field ${className}`}
+          aria-invalid={error ? true : props['aria-invalid']} aria-describedby={error ? fieldId + '-message' : props['aria-describedby']}>
+          {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
-        {error && (
-          <p className="mt-1 text-sm text-red-600">{error}</p>
-        )}
+        {error && <p id={fieldId + '-message'} className="mt-1 text-sm text-danger">{error}</p>}
       </div>
     );
   }
 );
-
 Select.displayName = 'Select';

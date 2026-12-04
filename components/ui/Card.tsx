@@ -16,12 +16,12 @@ export const Card: React.FC<CardProps> = ({
   const paddings = {
     none: '',
     sm: 'p-3',
-    md: 'p-6',
-    lg: 'p-8',
+    md: 'p-4 sm:p-5',
+    lg: 'p-4 sm:p-6',
   };
   
   return (
-    <div className={`bg-white rounded-lg shadow-md border border-gray-200 ${paddings[padding]} ${hover ? 'hover:shadow-lg transition-shadow duration-200' : ''} ${className}`}>
+    <div className={`min-w-0 bg-surface rounded-xl border border-line ${paddings[padding]} ${hover ? 'hover:border-field transition-colors duration-150' : ''} ${className}`}>
       {children}
     </div>
   );
@@ -34,7 +34,7 @@ interface CardHeaderProps {
 
 export const CardHeader: React.FC<CardHeaderProps> = ({ children, className = '' }) => {
   return (
-    <div className={`mb-4 pb-3 border-b border-gray-200 ${className}`}>
+    <div className={`mb-4 pb-3 border-b border-line ${className}`}>
       {children}
     </div>
   );
@@ -47,7 +47,7 @@ interface CardTitleProps {
 
 export const CardTitle: React.FC<CardTitleProps> = ({ children, className = '' }) => {
   return (
-    <h3 className={`text-xl font-bold text-gray-900 ${className}`}>
+    <h3 className={`text-xl font-bold text-ink ${className}`}>
       {children}
     </h3>
   );

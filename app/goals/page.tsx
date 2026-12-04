@@ -2,13 +2,13 @@
 
 import { useEffect, useState } from 'react';
 import { createBrowserClient } from '@/lib/db';
-import { Navigation } from '@/components/Navigation';
+import { Navigation, PlanTabs } from '@/components/Navigation';
 import { Card, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { Input, Select } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
-import { getExchangeRates, convertCurrency, formatCurrency, SUPPORTED_CURRENCIES } from '@/lib/utils/currency';
+import { getExchangeRates, convertCurrency, ledgerMoney, SUPPORTED_CURRENCIES } from '@/lib/utils/currency';
 
 interface Goal {
   id: string;
@@ -24,6 +24,7 @@ interface Goal {
 
 export default function GoalsPage() {
   const [goals, setGoals] = useState<Goal[]>([]);
+  const [loadError, setLoadError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isContributeModalOpen, setIsContributeModalOpen] = useState(false);
@@ -62,14 +63,15 @@ export default function GoalsPage() {
   }
 
   async function fetchGoals() {
+    setLoadError(false);
     try {
       const res = await fetch('/api/goals');
       if (res.ok) {
         const data = await res.json();
         setGoals(data.goals || []);
-      }
+      } else setLoadError(true);
     } catch (error) {
-      console.error('Error fetching goals:', error);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -113,12 +115,12 @@ export default function GoalsPage() {
     const currentAmount = parseFloat(formData.current_amount);
     
     if (isNaN(targetAmount) || targetAmount <= 0) {
-      alert('Please enter a valid target amount');
+      alert('Masukkan nominal target yang valid.');
       return;
     }
     
     if (isNaN(currentAmount) || currentAmount < 0) {
-      alert('Please enter a valid current amount');
+      alert('Masukkan dana terkumpul yang valid.');
       return;
     }
 
@@ -144,7 +146,7 @@ export default function GoalsPage() {
           setIsModalOpen(false);
         } else {
           const errorData = await res.json();
-          alert(`Failed to update goal: ${errorData.error || 'Unknown error'}`);
+          alert(`Target belum bisa diubah.: ${errorData.error || 'Terjadi kesalahan'}`);
         }
       } else {
         const res = await fetch('/api/goals', {
@@ -158,12 +160,12 @@ export default function GoalsPage() {
           setIsModalOpen(false);
         } else {
           const errorData = await res.json();
-          alert(`Failed to create goal: ${errorData.error || 'Unknown error'}`);
+          alert(`Target belum bisa dibuat.: ${errorData.error || 'Terjadi kesalahan'}`);
         }
       }
     } catch (error) {
       console.error('Error saving goal:', error);
-      alert('An unexpected error occurred');
+      alert('Terjadi kesalahan. Coba lagi.');
     }
   }
 
@@ -189,7 +191,7 @@ export default function GoalsPage() {
   }
 
   async function handleDelete(id: string) {
-    if (!confirm('Are you sure you want to delete this goal?')) return;
+    if (!confirm('Hapus target ini?')) return;
     
     try {
       const res = await fetch(`/api/goals/${id}`, {
@@ -228,12 +230,12 @@ export default function GoalsPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gray-50">
+      <div className="min-h-dvh bg-paper pb-20 lg:pb-0 lg:pl-52">
         <Navigation />
         <div className="flex items-center justify-center h-[calc(100vh-4rem)]">
           <div className="text-center">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
-            <p className="text-gray-600">Loading goals...</p>
+            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent mx-auto mb-4"></div>
+            <p className="text-muted">Memuat target…</p>
           </div>
         </div>
       </div>
@@ -241,22 +243,24 @@ export default function GoalsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-dvh bg-paper pb-20 lg:pb-0 lg:pl-52">
       <Navigation />
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="mb-8 flex items-center justify-between">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        {loadError && <p role="alert" className="error-message mb-4">Data target belum bisa dimuat. <button className="underline" onClick={fetchGoals}>Coba lagi</button></p>}
+        <PlanTabs />
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-3xl font-bold text-gray-900">Goals</h1>
-            <p className="text-gray-600 mt-2">Track your financial goals and progress</p>
+            <h1 className="page-title">Target</h1>
+            <p className="text-muted mt-1">Pantau kemajuan tabungan untuk tiap target.</p>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-2">
             <Select
               value={displayCurrency}
               onChange={(e) => setDisplayCurrency(e.target.value)}
               options={SUPPORTED_CURRENCIES.map(c => ({ value: c.code, label: `${c.symbol} ${c.code}` }))}
             />
             <Button onClick={() => openModal()} variant="primary">
-              + Add Goal
+              + Tambah target
             </Button>
           </div>
         </div>
@@ -266,28 +270,28 @@ export default function GoalsPage() {
           <Card>
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-600 mb-1">Active Goals</p>
-                <p className="text-2xl font-bold text-blue-600">{activeGoals.length}</p>
+                <p className="text-sm text-muted mb-1">Target aktif</p>
+                <p className="text-2xl font-serif font-bold tabular-nums text-accent">{activeGoals.length}</p>
               </div>
-              <div className="text-4xl">🎯</div>
+
             </div>
           </Card>
 
           <Card>
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-600 mb-1">Completed Goals</p>
-                <p className="text-2xl font-bold text-green-600">{completedGoals.length}</p>
+                <p className="text-sm text-muted mb-1">Target tercapai</p>
+                <p className="text-2xl font-serif font-bold tabular-nums text-accent">{completedGoals.length}</p>
               </div>
-              <div className="text-4xl">✅</div>
+
             </div>
           </Card>
 
           <Card>
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-600 mb-1">Total Progress</p>
-                <p className="text-2xl font-bold text-purple-600">
+                <p className="text-sm text-muted mb-1">Kemajuan keseluruhan</p>
+                <p className="text-2xl font-serif font-bold tabular-nums text-accent">
                   {goals.length > 0 
                     ? Math.round((goals.reduce((sum, g) => {
                         const current = g.current_amount ?? 0;
@@ -297,20 +301,20 @@ export default function GoalsPage() {
                     : 0}%
                 </p>
               </div>
-              <div className="text-4xl">📊</div>
+
             </div>
           </Card>
         </div>
 
         {/* Active Goals */}
         <div className="mb-8">
-          <h2 className="text-2xl font-bold text-gray-900 mb-4">Active Goals</h2>
+          <h2 className="text-2xl font-serif font-bold tabular-nums text-muted mb-4">Target aktif</h2>
           {activeGoals.length === 0 ? (
             <Card>
-              <div className="text-center py-12 text-gray-500">
-                <p className="mb-4">🏆 No active goals yet</p>
+              <div className="text-center py-12 text-muted">
+                <p className="mb-4">Belum ada target aktif</p>
                 <Button onClick={() => openModal()} variant="primary">
-                  Set Your First Goal
+                  Buat target pertama
                 </Button>
               </div>
             </Card>
@@ -330,7 +334,7 @@ export default function GoalsPage() {
                     <div className="mb-4">
                       <div className="flex items-start justify-between mb-2">
                         <div>
-                          <h3 className="text-lg font-semibold text-gray-900">{goal.name}</h3>
+                          <h3 className="text-lg font-semibold text-ink">{goal.name}</h3>
                           {goal.category && (
                             <Badge variant="info" size="sm" className="mt-1">{goal.category}</Badge>
                           )}
@@ -343,28 +347,28 @@ export default function GoalsPage() {
 
                     <div className="mb-4">
                       <div className="flex justify-between text-sm mb-2">
-                        <span className="text-gray-600">Progress</span>
+                        <span className="text-muted">Kemajuan</span>
                         <span className="font-semibold">
-                          {formatCurrency(convertedCurrent, displayCurrency)} / {formatCurrency(convertedTarget, displayCurrency)}
+                          {ledgerMoney(convertedCurrent, displayCurrency)} / {ledgerMoney(convertedTarget, displayCurrency)}
                         </span>
                       </div>
-                      <div className="w-full bg-gray-200 rounded-full h-3">
+                      <div className="w-full bg-line rounded-full h-3">
                         <div 
                           className={`h-3 rounded-full transition-all ${
-                            percentage >= 100 ? 'bg-green-600' : 
-                            percentage >= 75 ? 'bg-blue-600' : 
-                            percentage >= 50 ? 'bg-yellow-500' : 
-                            'bg-red-500'
+                            percentage >= 100 ? 'bg-pine' :
+                            percentage >= 75 ? 'bg-pine' :
+                            percentage >= 50 ? 'bg-warning-ink' :
+                            'bg-danger'
                           }`}
                           style={{ width: `${Math.min(percentage, 100)}%` }}
                         />
                       </div>
                     </div>
 
-                    <div className="mb-4 space-y-2 text-sm text-gray-600">
-                      <p>Remaining: {formatCurrency(remaining, displayCurrency)}</p>
+                    <div className="mb-4 space-y-2 text-sm text-muted">
+                      <p>Tersisa: {ledgerMoney(remaining, displayCurrency)}</p>
                       {goal.target_date && (
-                        <p className={daysLeft && daysLeft < 30 ? 'text-red-600 font-medium' : ''}>
+                        <p className={daysLeft && daysLeft < 30 ? 'text-danger font-medium' : ''}>
                           {daysLeft && daysLeft > 0 
                             ? `${daysLeft} days left` 
                             : daysLeft === 0 
@@ -378,9 +382,9 @@ export default function GoalsPage() {
                     </div>
 
                     {percentage >= 100 && (
-                      <div className="mb-4 p-3 bg-green-50 border border-green-200 rounded-lg">
-                        <p className="text-sm text-green-800 font-medium">
-                          🎉 Goal achieved! Mark as complete?
+                      <div className="mb-4 p-3 bg-sage border border-line rounded-lg">
+                        <p className="text-sm text-accent font-medium">
+                          Target tercapai. Tandai sebagai selesai?
                         </p>
                       </div>
                     )}
@@ -391,28 +395,28 @@ export default function GoalsPage() {
                         variant="primary"
                         size="sm"
                       >
-                        + Add Funds
+                        + Tambah dana
                       </Button>
                       <Button
                         onClick={() => toggleStatus(goal)}
                         variant="success"
                         size="sm"
                       >
-                        Complete
+                        Selesaikan
                       </Button>
                       <Button
                         onClick={() => openModal(goal)}
                         variant="outline"
                         size="sm"
                       >
-                        Edit
+                        Ubah
                       </Button>
                       <Button
                         onClick={() => handleDelete(goal.id)}
                         variant="danger"
                         size="sm"
                       >
-                        Delete
+                        Hapus
                       </Button>
                     </div>
                   </Card>
@@ -425,18 +429,18 @@ export default function GoalsPage() {
         {/* Completed Goals */}
         {completedGoals.length > 0 && (
           <div>
-            <h2 className="text-2xl font-bold text-gray-900 mb-4">Completed Goals</h2>
+            <h2 className="text-2xl font-serif font-bold tabular-nums text-muted mb-4">Target tercapai</h2>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {completedGoals.map((goal) => {
                 const convertedTarget = convertCurrency(goal.target_amount ?? 0, 'USD', displayCurrency, exchangeRates);
                 return (
                   <Card key={goal.id} className="opacity-75">
                     <div className="flex items-center justify-between mb-4">
-                      <h3 className="text-lg font-semibold text-gray-900">{goal.name}</h3>
-                      <Badge variant="success">✓ Completed</Badge>
+                      <h3 className="text-lg font-semibold text-ink">{goal.name}</h3>
+                      <Badge variant="success">Tercapai</Badge>
                     </div>
-                    <p className="text-gray-600 mb-4">
-                      Target: {formatCurrency(convertedTarget, displayCurrency)}
+                    <p className="text-muted mb-4">
+                      Target: {ledgerMoney(convertedTarget, displayCurrency)}
                     </p>
                     <div className="flex space-x-2">
                       <Button
@@ -445,14 +449,14 @@ export default function GoalsPage() {
                         size="sm"
                         className="flex-1"
                       >
-                        Reactivate
+                        Aktifkan kembali
                       </Button>
                       <Button
                         onClick={() => handleDelete(goal.id)}
                         variant="danger"
                         size="sm"
                       >
-                        Delete
+                        Hapus
                       </Button>
                     </div>
                   </Card>
@@ -467,19 +471,19 @@ export default function GoalsPage() {
       <Modal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        title={editingGoal ? 'Edit Goal' : 'Create New Goal'}
+        title={editingGoal ? 'Ubah target' : 'Buat target'}
       >
         <form onSubmit={handleSubmit} className="space-y-4">
           <Input
-            label="Goal Name"
+            label="Nama target"
             value={formData.name}
             onChange={(e) => setFormData({ ...formData, name: e.target.value })}
             required
-            placeholder="e.g., Emergency Fund"
+            placeholder="Misalnya, dana darurat"
           />
 
           <Input
-            label="Target Amount"
+            label="Nominal target"
             type="number"
             step="0.01"
             value={formData.target_amount}
@@ -489,7 +493,7 @@ export default function GoalsPage() {
           />
 
           <Input
-            label="Current Amount"
+            label="Dana terkumpul"
             type="number"
             step="0.01"
             value={formData.current_amount}
@@ -499,38 +503,38 @@ export default function GoalsPage() {
           />
 
           <Input
-            label="Target Date (Optional)"
+            label="Tanggal target (opsional)"
             type="date"
             value={formData.target_date}
             onChange={(e) => setFormData({ ...formData, target_date: e.target.value })}
           />
 
           <Select
-            label="Category (Optional)"
+            label="Kategori (opsional)"
             value={formData.category}
             onChange={(e) => setFormData({ ...formData, category: e.target.value })}
             options={[
-              { value: '', label: 'Select category' },
+              { value: '', label: 'Pilih kategori' },
               ...categories.map(cat => ({ value: cat, label: cat }))
             ]}
           />
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Notes (Optional)
+            <label className="block text-sm font-medium text-muted mb-1">
+              Catatan (opsional)
             </label>
             <textarea
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full px-3 py-2 border border-field rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
               rows={3}
               value={formData.notes}
               onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-              placeholder="Why is this goal important to you?"
+              placeholder="Tulis alasan Anda…"
             />
           </div>
 
           <div className="flex space-x-3 pt-4">
             <Button type="submit" variant="primary" className="flex-1">
-              {editingGoal ? 'Update Goal' : 'Create Goal'}
+              {editingGoal ? 'Simpan target' : 'Buat target'}
             </Button>
             <Button
               type="button"
@@ -538,7 +542,7 @@ export default function GoalsPage() {
               className="flex-1"
               onClick={() => setIsModalOpen(false)}
             >
-              Cancel
+              Batal
             </Button>
           </div>
         </form>
@@ -548,19 +552,19 @@ export default function GoalsPage() {
       <Modal
         isOpen={isContributeModalOpen}
         onClose={() => setIsContributeModalOpen(false)}
-        title={`Add Funds to ${selectedGoal?.name}`}
+        title={`Tambah dana untuk ${selectedGoal?.name}`}
         size="sm"
       >
         <form onSubmit={handleContribute} className="space-y-4">
-          <div className="bg-blue-50 p-4 rounded-lg mb-4">
-            <p className="text-sm text-gray-600 mb-1">Current Progress</p>
-            <p className="text-xl font-bold text-blue-600">
-              ${selectedGoal?.current_amount.toLocaleString()} / ${selectedGoal?.target_amount.toLocaleString()}
+          <div className="bg-sage p-4 rounded-lg mb-4">
+            <p className="text-sm text-muted mb-1">Dana terkumpul</p>
+            <p className="text-xl font-serif font-bold tabular-nums text-accent">
+              {ledgerMoney(selectedGoal?.current_amount ?? 0, 'USD')} / {ledgerMoney(selectedGoal?.target_amount ?? 0, 'USD')}
             </p>
           </div>
 
           <Input
-            label="Contribution Amount"
+            label="Jumlah kontribusi"
             type="number"
             step="0.01"
             value={contributeAmount}
@@ -572,7 +576,7 @@ export default function GoalsPage() {
 
           <div className="flex space-x-3 pt-4">
             <Button type="submit" variant="primary" className="flex-1">
-              Add Funds
+              Tambah dana
             </Button>
             <Button
               type="button"
@@ -580,7 +584,7 @@ export default function GoalsPage() {
               className="flex-1"
               onClick={() => setIsContributeModalOpen(false)}
             >
-              Cancel
+              Batal
             </Button>
           </div>
         </form>

@@ -1,110 +1,95 @@
 'use client';
 
-import React, { useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
+import { CalendarDays, Home, Landmark, List, LogOut, Menu } from 'lucide-react';
+import { useState } from 'react';
 import { createBrowserClient } from '@/lib/db';
-import { useRouter } from 'next/navigation';
+import { Brand } from './Brand';
 
-export const Navigation: React.FC = () => {
+const planRoutes = [
+  { href: '/budgets', label: 'Anggaran' },
+  { href: '/goals', label: 'Target' },
+  { href: '/debts', label: 'Utang' },
+];
+
+const sections = [
+  { href: '/dashboard', label: 'Ringkasan', icon: Home },
+  { href: '/transactions', label: 'Transaksi', icon: List },
+  { href: '/budgets', label: 'Rencana', icon: CalendarDays },
+  { href: '/accounts', label: 'Rekening', icon: Landmark },
+];
+
+export function PlanTabs() {
+  const pathname = usePathname();
+  return <nav aria-label="Rencana" className="mb-6 flex gap-2 border-b border-line">
+    {planRoutes.map(({ href, label }) => <Link key={href} href={href}
+      aria-current={href === pathname ? 'page' : undefined}
+      className={`flex min-h-11 items-center border-b-2 px-3 text-sm font-semibold ${href === pathname ? 'border-accent text-accent' : 'border-transparent text-muted hover:text-ink'}`}>
+      {label}
+    </Link>)}
+  </nav>;
+}
+
+export function Navigation() {
   const pathname = usePathname();
   const router = useRouter();
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
 
-  const handleLogout = async () => {
-    const supabase = createBrowserClient();
-    await supabase.auth.signOut();
-    router.push('/auth/login');
-  };
+  async function signOut() {
+    setPending(true);
+    setError('');
+    try {
+      const { error } = await createBrowserClient().auth.signOut();
+      if (error) throw error;
+      router.replace('/auth/login');
+    } catch {
+      setError('Belum bisa keluar. Coba lagi.');
+    } finally {
+      setPending(false);
+    }
+  }
 
-  const navItems = [
-    { href: '/dashboard', label: 'Dashboard', icon: '📊' },
-    { href: '/accounts', label: 'Accounts', icon: '💰' },
-    { href: '/transactions', label: 'Transactions', icon: '📝' },
-    { href: '/budgets', label: 'Budgets', icon: '🎯' },
-    { href: '/goals', label: 'Goals', icon: '🏆' },
-    { href: '/debts', label: 'Debts', icon: '💳' },
-    { href: '/insights', label: 'Insights', icon: '💡' },
-    { href: '/forecast', label: 'Forecast', icon: '📈' },
-  ];
+  const accountMenu = <details className="relative">
+    <summary className="flex min-h-11 cursor-pointer list-none items-center justify-center gap-2 rounded-lg px-3 font-medium text-muted hover:bg-sage">
+      <Menu size={19} aria-hidden /> <span className="sr-only lg:not-sr-only">Menu akun</span>
+    </summary>
+    <div className="absolute right-0 z-30 w-48 rounded-lg border border-line bg-surface p-1 shadow-lg lg:bottom-full lg:left-0">
+      <Link className="block rounded px-3 py-3 hover:bg-sage" href="/insights">Analisis</Link>
+      <Link className="block rounded px-3 py-3 hover:bg-sage" href="/forecast">Proyeksi</Link>
+      <button type="button" className="flex min-h-11 w-full items-center gap-2 rounded px-3 hover:bg-sage" onClick={signOut} disabled={pending}>
+        <LogOut size={16} aria-hidden /> Keluar
+      </button>
+      {error && <p role="alert" className="error-message">{error}</p>}
+    </div>
+  </details>;
 
-  return (
-    <nav className="bg-white shadow-lg">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex justify-between h-16">
-          <div className="flex space-x-8">
-            <Link href="/dashboard" className="flex items-center">
-              <span className="text-2xl font-bold text-blue-600">FinSight</span>
-            </Link>
-            {/* Desktop Menu */}
-            <div className="hidden sm:flex sm:space-x-4">
-              {navItems.map((item) => (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={`inline-flex items-center px-3 py-2 text-sm font-medium rounded-md transition-colors ${
-                    pathname === item.href
-                      ? 'bg-blue-100 text-blue-700'
-                      : 'text-gray-700 hover:bg-gray-100'
-                  }`}
-                >
-                  <span className="mr-2">{item.icon}</span>
-                  {item.label}
-                </Link>
-              ))}
-            </div>
-          </div>
-          <div className="flex items-center space-x-4">
-            {/* Logout Button */}
-            <button
-              onClick={handleLogout}
-              className="px-4 py-2 text-sm font-medium text-red-600 hover:text-red-800 transition-colors"
-            >
-              Logout
-            </button>
-            {/* Mobile Menu Button */}
-            <button
-              onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-              className="sm:hidden inline-flex items-center justify-center p-2 rounded-md text-gray-700 hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-blue-500"
-              aria-expanded="false"
-            >
-              <span className="sr-only">Open main menu</span>
-              {isMobileMenuOpen ? (
-                <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                </svg>
-              ) : (
-                <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
-                </svg>
-              )}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Mobile Menu */}
-      {isMobileMenuOpen && (
-        <div className="sm:hidden">
-          <div className="px-2 pt-2 pb-3 space-y-1">
-            {navItems.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={() => setIsMobileMenuOpen(false)}
-                className={`block px-3 py-2 rounded-md text-base font-medium transition-colors ${
-                  pathname === item.href
-                    ? 'bg-blue-100 text-blue-700'
-                    : 'text-gray-700 hover:bg-gray-100'
-                }`}
-              >
-                <span className="mr-2">{item.icon}</span>
-                {item.label}
-              </Link>
-            ))}
-          </div>
-        </div>
-      )}
+  return <>
+    <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-20 lg:flex lg:w-52 lg:flex-col lg:border-r lg:border-line lg:bg-surface lg:px-4 lg:py-6">
+      <div className="mb-6 border-b border-line px-2 pb-4"><Brand href="/dashboard" /></div>
+      <nav aria-label="Navigasi utama" className="grid gap-1">
+        {sections.map(({ href, label, icon: Icon }) => {
+          const active = href === '/budgets' ? planRoutes.some(item => item.href === pathname) : pathname === href;
+          return <Link key={href} href={href} aria-current={active ? (pathname === href ? 'page' : 'location') : undefined}
+            className={`flex min-h-12 items-center gap-3 rounded-lg px-3 font-medium ${active ? 'bg-sage text-accent' : 'text-ink hover:bg-paper'}`}>
+            <Icon size={20} aria-hidden strokeWidth={1.65} />{label}
+          </Link>;
+        })}
+      </nav>
+      <div className="mt-auto border-t border-line pt-3">{accountMenu}</div>
+    </aside>
+    <header className="flex items-center justify-between border-b border-line bg-surface px-4 py-2 lg:hidden">
+      <Brand href="/dashboard" />{accountMenu}
+    </header>
+    <nav aria-label="Navigasi utama" className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 border-t border-line bg-surface px-1 pt-1 pb-[max(.25rem,env(safe-area-inset-bottom))] lg:hidden">
+      {sections.map(({ href, label, icon: Icon }) => {
+        const active = href === '/budgets' ? planRoutes.some(item => item.href === pathname) : pathname === href;
+        return <Link key={href} href={href} aria-current={active ? (pathname === href ? 'page' : 'location') : undefined}
+          className={`mx-0.5 flex min-h-12 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1 text-[11px] font-semibold sm:text-xs ${active ? 'bg-sage text-accent' : 'text-muted'}`}>
+          <Icon size={19} aria-hidden strokeWidth={1.7} />{label}
+        </Link>;
+      })}
     </nav>
-  );
-};
+  </>;
+}

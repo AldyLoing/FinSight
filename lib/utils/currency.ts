@@ -12,21 +12,22 @@ interface ExchangeRates {
 
 let ratesCache: ExchangeRates | null = null;
 
-export async function getExchangeRates(baseCurrency: string = 'USD'): Promise<Record<string, number>> {
+export async function getRateSnapshot(baseCurrency = 'USD'): Promise<{ rates: Record<string, number>; status: 'live' | 'fallback' }> {
   // Check cache first
   if (ratesCache && 
       ratesCache.base === baseCurrency && 
       Date.now() - ratesCache.timestamp < CACHE_DURATION) {
-    return ratesCache.rates;
+    return { rates: ratesCache.rates, status: 'live' };
   }
 
   try {
-    const response = await fetch(`${EXCHANGE_API_URL}/${baseCurrency}`);
+    const response = await fetch(`${EXCHANGE_API_URL}/${baseCurrency}`, { signal: AbortSignal.timeout(3500), cache: 'no-store' });
     if (!response.ok) {
       throw new Error('Failed to fetch exchange rates');
     }
 
     const data = await response.json();
+    if (!data.rates || typeof data.rates !== 'object') throw new Error('Exchange rates unavailable.');
     
     ratesCache = {
       base: baseCurrency,
@@ -34,13 +35,39 @@ export async function getExchangeRates(baseCurrency: string = 'USD'): Promise<Re
       timestamp: Date.now(),
     };
 
-    return data.rates;
+    return { rates: data.rates, status: 'live' };
   } catch (error) {
     console.error('Error fetching exchange rates:', error);
     
     // Return fallback rates if API fails
-    return getFallbackRates(baseCurrency);
+    return { rates: getFallbackRates(baseCurrency), status: 'fallback' };
   }
+}
+
+export async function getExchangeRates(baseCurrency = 'USD') {
+  return (await getRateSnapshot(baseCurrency)).rates;
+}
+
+export function convertKnownRate(amount: number, from: string, to: string, rates: Record<string, number>) {
+  if (from === to) return amount;
+  const source = from === 'USD' ? 1 : rates[from];
+  const target = to === 'USD' ? 1 : rates[to];
+  return Number.isFinite(source) && source > 0 && Number.isFinite(target) && target > 0
+    ? amount / source * target
+    : null;
+}
+
+export function moneyDigits(currency: string) {
+  return new Intl.NumberFormat('id-ID', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2;
+}
+
+export function ledgerMoney(amount: number | null, currency: string, signed = false) {
+  if (amount === null) return '—';
+  const sign = amount < 0 ? '−' : signed && amount > 0 ? '+' : '';
+  const digits = moneyDigits(currency);
+  return sign + new Intl.NumberFormat('id-ID', {
+    style: 'currency', currency, minimumFractionDigits: digits, maximumFractionDigits: digits,
+  }).format(Math.abs(amount)).replace(/\s/g, '');
 }
 
 export function getFallbackRates(baseCurrency: string): Record<string, number> {

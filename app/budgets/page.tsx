@@ -2,14 +2,15 @@
 
 import { useEffect, useState } from 'react';
 import { createBrowserClient } from '@/lib/db';
-import { Navigation } from '@/components/Navigation';
+import { Navigation, PlanTabs } from '@/components/Navigation';
 import { Card, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { Input, Select } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
+import { browserTimezone, calendarDate } from '@/lib/utils/period';
 import { BarChartComponent } from '@/components/charts/Charts';
-import { getExchangeRates, convertCurrency, formatCurrency, SUPPORTED_CURRENCIES } from '@/lib/utils/currency';
+import { getExchangeRates, convertKnownRate, ledgerMoney, SUPPORTED_CURRENCIES } from '@/lib/utils/currency';
 
 interface Budget {
   id: string;
@@ -19,23 +20,27 @@ interface Budget {
   period: string;
   start_date: string;
   end_date?: string;
-  spent?: number;
+  spent?: number | null;
+  remaining?: number | null;
+  carry_over?: boolean;
+  status?: 'on_track' | 'warning' | 'exceeded' | null;
   alert_threshold?: number;
 }
 
 export default function BudgetsPage() {
   const [budgets, setBudgets] = useState<Budget[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingBudget, setEditingBudget] = useState<Budget | null>(null);
   const [exchangeRates, setExchangeRates] = useState<Record<string, number>>({});
-  const [displayCurrency, setDisplayCurrency] = useState('USD');
+  const [displayCurrency, setDisplayCurrency] = useState('IDR');
   const [formData, setFormData] = useState({
     category: '',
     amount: '',
-    currency: 'USD',
+    currency: 'IDR',
     period: 'monthly',
-    start_date: new Date().toISOString().split('T')[0],
+    start_date: calendarDate(new Date(), browserTimezone()),
     end_date: '',
     alert_threshold: '80',
   });
@@ -60,14 +65,16 @@ export default function BudgetsPage() {
   }
 
   async function fetchBudgets() {
+    setLoadError(false);
     try {
-      const res = await fetch('/api/budgets?status=true');
+      const res = await fetch('/api/budgets?status=true&timezone=' + encodeURIComponent(browserTimezone()));
       if (res.ok) {
         const data = await res.json();
         setBudgets(data.budgets || []);
-      }
+        requestAnimationFrame(() => { if (window.location.hash.startsWith('#anggaran-')) document.getElementById(window.location.hash.slice(1))?.scrollIntoView({ block: 'nearest' }); });
+      } else setLoadError(true);
     } catch (error) {
-      console.error('Error fetching budgets:', error);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -81,18 +88,18 @@ export default function BudgetsPage() {
         amount: budget.total_amount?.toString() || '0',
         currency: budget.currency || 'USD',
         period: budget.period || 'monthly',
-        start_date: budget.start_date?.split('T')[0] || new Date().toISOString().split('T')[0],
+        start_date: budget.start_date?.split('T')[0] || calendarDate(new Date(), browserTimezone()),
         end_date: budget.end_date ? budget.end_date.split('T')[0] : '',
-        alert_threshold: budget.alert_threshold?.toString() || '80',
+        alert_threshold: String((budget.alert_threshold ?? .8) * 100),
       });
     } else {
       setEditingBudget(null);
       setFormData({
         category: '',
         amount: '',
-        currency: 'USD',
+        currency: 'IDR',
         period: 'monthly',
-        start_date: new Date().toISOString().split('T')[0],
+        start_date: calendarDate(new Date(), browserTimezone()),
         end_date: '',
         alert_threshold: '80',
       });
@@ -107,7 +114,7 @@ export default function BudgetsPage() {
     const thresholdValue = parseFloat(formData.alert_threshold) / 100;
     
     if (isNaN(amountValue) || amountValue <= 0) {
-      alert('Please enter a valid budget amount');
+      alert('Masukkan batas anggaran yang valid.');
       return;
     }
 
@@ -117,9 +124,9 @@ export default function BudgetsPage() {
       currency: formData.currency,
       period: formData.period as 'monthly' | 'yearly' | 'weekly' | 'custom',
       start_date: formData.start_date,
-      end_date: formData.end_date || undefined,
+      end_date: formData.end_date || null,
       alert_threshold: thresholdValue,
-      carry_over: true,
+      carry_over: editingBudget?.carry_over ?? true,
     };
 
     try {
@@ -135,7 +142,7 @@ export default function BudgetsPage() {
           setIsModalOpen(false);
         } else {
           const errorData = await res.json();
-          alert(`Failed to update budget: ${errorData.error || 'Unknown error'}`);
+          alert(`Anggaran belum bisa diubah.: ${errorData.error || 'Unknown error'}`);
         }
       } else {
         const res = await fetch('/api/budgets', {
@@ -149,17 +156,17 @@ export default function BudgetsPage() {
           setIsModalOpen(false);
         } else {
           const errorData = await res.json();
-          alert(`Failed to create budget: ${errorData.error || 'Unknown error'}`);
+          alert(`Anggaran belum bisa dibuat.: ${errorData.error || 'Unknown error'}`);
         }
       }
     } catch (error) {
       console.error('Error saving budget:', error);
-      alert('An unexpected error occurred');
+      alert('Terjadi kesalahan. Coba lagi.');
     }
   }
 
   async function handleDelete(id: string) {
-    if (!confirm('Are you sure you want to delete this budget?')) return;
+    if (!confirm('Hapus anggaran ini?')) return;
     
     try {
       const res = await fetch(`/api/budgets/${id}`, {
@@ -174,35 +181,24 @@ export default function BudgetsPage() {
     }
   }
 
-  const chartData = budgets.map(b => ({
-    name: b.name,
-    value: b.total_amount,
-    budget: b.total_amount,
-    spent: b.spent || 0,
-  }));
-
-  const categories = [
-    'Food & Dining', 'Transportation', 'Shopping', 'Entertainment',
-    'Bills & Utilities', 'Healthcare', 'Education', 'Travel',
-    'Groceries', 'Rent', 'Salary', 'Other'
-  ];
-
+  const chartData = budgets.flatMap(budget => {
+    const value = convertKnownRate(budget.total_amount, budget.currency || 'USD', displayCurrency, exchangeRates);
+    const spent = budget.spent == null ? null : convertKnownRate(budget.spent, budget.currency || 'USD', displayCurrency, exchangeRates);
+    return value === null || spent === null ? [] : [{ name: budget.name, value, spent }];
+  });
   const periods = [
-    { value: 'daily', label: 'Daily' },
-    { value: 'weekly', label: 'Weekly' },
-    { value: 'monthly', label: 'Monthly' },
-    { value: 'quarterly', label: 'Quarterly' },
-    { value: 'yearly', label: 'Yearly' },
+    { value: 'weekly', label: 'Mingguan' }, { value: 'monthly', label: 'Bulanan' },
+    { value: 'yearly', label: 'Tahunan' }, { value: 'custom', label: 'Khusus' },
   ];
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gray-50">
+      <div className="min-h-dvh bg-paper pb-20 lg:pb-0 lg:pl-52">
         <Navigation />
         <div className="flex items-center justify-center h-[calc(100vh-4rem)]">
           <div className="text-center">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
-            <p className="text-gray-600">Loading budgets...</p>
+            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent mx-auto mb-4"></div>
+            <p className="text-muted">Memuat anggaran…</p>
           </div>
         </div>
       </div>
@@ -210,13 +206,14 @@ export default function BudgetsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-dvh bg-paper pb-20 lg:pb-0 lg:pl-52">
       <Navigation />
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="mb-8 flex items-center justify-between">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        <PlanTabs />
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-3xl font-bold text-gray-900">Budgets</h1>
-            <p className="text-gray-600 mt-2">Set and track your spending limits</p>
+            <h1 className="page-title">Anggaran</h1>
+            <p className="text-muted mt-1">Pantau pengeluaran terhadap batas anggaran.</p>
           </div>
           <div className="flex items-center gap-4">
             <Select
@@ -225,7 +222,7 @@ export default function BudgetsPage() {
               options={SUPPORTED_CURRENCIES.map(c => ({ value: c.code, label: `${c.symbol} ${c.code}` }))}
             />
             <Button onClick={() => openModal()} variant="primary">
-              + Add Budget
+              + Tambah anggaran
             </Button>
           </div>
         </div>
@@ -234,99 +231,61 @@ export default function BudgetsPage() {
         {budgets.length > 0 && (
           <Card className="mb-8">
             <CardHeader>
-              <CardTitle>Budget Overview</CardTitle>
+              <CardTitle>Ikhtisar anggaran</CardTitle>
             </CardHeader>
             <BarChartComponent 
               data={chartData} 
               dataKey="spent" 
               title=""
-              color="#8b5cf6"
+              color="var(--accent)"
               height={300}
             />
           </Card>
         )}
 
         {/* Budget Cards */}
-        {budgets.length === 0 ? (
+        {loadError ? <p className="error-message" role="alert">Anggaran belum bisa dimuat. <button className="underline" onClick={fetchBudgets}>Coba lagi</button></p> : budgets.length === 0 ? (
           <Card>
-            <div className="text-center py-12 text-gray-500">
-              <p className="mb-4">🎯 No budgets set yet</p>
+            <div className="text-center py-12 text-muted">
+              <p className="mb-4">Belum ada anggaran</p>
               <Button onClick={() => openModal()} variant="primary">
-                Create Your First Budget
+                Buat anggaran pertama
               </Button>
             </div>
           </Card>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className="grid gap-3">
             {budgets.map((budget) => {
-              const spent = budget.spent || 0;
-              const budgetCurrency = budget.currency || 'USD';
-              const convertedAmount = convertCurrency(budget.total_amount, budgetCurrency, displayCurrency, exchangeRates);
-              const convertedSpent = convertCurrency(spent, budgetCurrency, displayCurrency, exchangeRates);
+              const available = budget.spent != null;
+              const spent = budget.spent ?? 0;
+              const currency = budget.currency || 'USD';
               const percentage = budget.total_amount > 0 ? (spent / budget.total_amount) * 100 : 0;
-              const isOverBudget = percentage > 100;
-              const isNearLimit = percentage > (budget.alert_threshold || 80);
-              
+              const exceeded = budget.status === 'exceeded';
+              const warning = budget.status === 'warning';
+
               return (
-                <Card key={budget.id} hover>
-                  <div className="mb-4">
-                    <div className="flex items-center justify-between mb-2">
-                      <h3 className="text-lg font-semibold text-gray-900">{budget.name}</h3>
-                      <Badge 
-                        variant={
-                          isOverBudget ? 'danger' : 
-                          isNearLimit ? 'warning' : 
-                          'success'
-                        }
-                      >
-                        {percentage.toFixed(0)}%
-                      </Badge>
-                    </div>
-                    <p className="text-sm text-gray-600 capitalize">{budget.period}</p>
+                <article key={budget.id} id={'anggaran-' + budget.id}
+                  className="panel grid scroll-mt-4 gap-4 target:border-accent sm:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center">
+                  <div className="min-w-0">
+                    <h3 className="section-title break-words">{budget.name}</h3>
+                    <p className="mt-1 text-xs text-muted">{budget.start_date} – {budget.end_date || 'Berjalan'}</p>
+                    <p className="text-xs text-muted">{periods.find(item => item.value === budget.period)?.label} · Ambang {Math.round((budget.alert_threshold ?? .8) * 100)}%</p>
                   </div>
-
-                  <div className="mb-4">
-                    <div className="flex justify-between text-sm mb-2">
-                      <span className="text-gray-600">Spent</span>
-                      <span className="font-semibold">
-                        {formatCurrency(convertedSpent, displayCurrency)} / {formatCurrency(convertedAmount, displayCurrency)}
-                      </span>
-                    </div>
-                    <div className="w-full bg-gray-200 rounded-full h-3">
-                      <div 
-                        className={`h-3 rounded-full transition-all ${
-                          isOverBudget ? 'bg-red-600' : 
-                          isNearLimit ? 'bg-yellow-500' : 
-                          'bg-green-600'
-                        }`}
-                        style={{ width: `${Math.min(percentage, 100)}%` }}
-                      />
-                    </div>
+                  <div className="min-w-0">
+                    <p className="text-sm text-muted">Terpakai</p>
+                    <p className="break-words text-right text-sm font-semibold tabular-nums">{available ? ledgerMoney(spent, currency) : '—'} / {ledgerMoney(budget.total_amount, currency)}</p>
+                    {available && <div role="progressbar" aria-label="Anggaran terpakai" aria-valuemin={0} aria-valuemax={100}
+                      aria-valuenow={Math.min(percentage, 100)} aria-valuetext={percentage.toFixed(0) + '%'}
+                      className="mt-2 h-2 overflow-hidden rounded-full bg-line">
+                      <div className={'h-full ' + (exceeded ? 'bg-danger' : warning ? 'bg-warning-ink' : 'bg-pine')} style={{ width: Math.min(percentage, 100) + '%' }} />
+                    </div>}
                   </div>
-
-                  <div className="mb-4 text-sm text-gray-600">
-                    <p>Remaining: {formatCurrency(Math.max(0, convertedAmount - convertedSpent), displayCurrency)}</p>
-                    <p className="text-xs mt-1">
-                      {new Date(budget.start_date).toLocaleDateString()} - 
-                      {budget.end_date ? new Date(budget.end_date).toLocaleDateString() : ' Ongoing'}
-                    </p>
+                  <div className="min-w-0">
+                    <p className="text-sm text-muted">{exceeded ? 'Melebihi batas' : 'Tersisa'}</p>
+                    <p className="break-words text-right font-serif text-lg font-bold tabular-nums">{available ? ledgerMoney(Math.abs(budget.remaining ?? budget.total_amount - spent), currency) : '—'}</p>
+                    {exceeded || warning ? <Badge variant={exceeded ? 'danger' : 'warning'}>{exceeded ? 'Terlampaui' : 'Mendekati batas'}</Badge> :
+                      !available && <p className="text-xs text-muted">Kurs belum tersedia</p>}
                   </div>
-
-                  {isOverBudget && (
-                    <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg">
-                      <p className="text-sm text-red-800 font-medium">
-                        ⚠️ Over budget by {formatCurrency(spent - budget.total_amount, budgetCurrency)}
-                      </p>
-                    </div>
-                  )}
-
-                  {isNearLimit && !isOverBudget && (
-                    <div className="mb-4 p-3 bg-yellow-50 border border-yellow-200 rounded-lg">
-                      <p className="text-sm text-yellow-800 font-medium">
-                        ⚠️ Approaching limit
-                      </p>
-                    </div>
-                  )}
 
                   <div className="flex space-x-2">
                     <Button
@@ -335,7 +294,7 @@ export default function BudgetsPage() {
                       size="sm"
                       className="flex-1"
                     >
-                      Edit
+                      Ubah
                     </Button>
                     <Button
                       onClick={() => handleDelete(budget.id)}
@@ -343,10 +302,10 @@ export default function BudgetsPage() {
                       size="sm"
                       className="flex-1"
                     >
-                      Delete
+                      Hapus
                     </Button>
                   </div>
-                </Card>
+                </article>
               );
             })}
           </div>
@@ -357,22 +316,13 @@ export default function BudgetsPage() {
       <Modal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        title={editingBudget ? 'Edit Budget' : 'Create New Budget'}
+        title={editingBudget ? 'Ubah anggaran' : 'Buat anggaran'}
       >
         <form onSubmit={handleSubmit} className="space-y-4">
-          <Select
-            label="Category"
-            value={formData.category}
-            onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-            options={[
-              { value: '', label: 'Select category' },
-              ...categories.map(cat => ({ value: cat, label: cat }))
-            ]}
-            required
-          />
-
+          <Input label="Nama anggaran" value={formData.category} maxLength={200} required
+            onChange={e => setFormData({ ...formData, category: e.target.value })} />
           <Input
-            label="Budget Amount"
+            label="Batas anggaran"
             type="number"
             step="0.01"
             value={formData.amount}
@@ -382,7 +332,7 @@ export default function BudgetsPage() {
           />
 
           <Select
-            label="Currency"
+            label="Mata uang"
             value={formData.currency}
             onChange={(e) => setFormData({ ...formData, currency: e.target.value })}
             options={SUPPORTED_CURRENCIES.map(c => ({ value: c.code, label: `${c.symbol} ${c.name}` }))}
@@ -390,7 +340,7 @@ export default function BudgetsPage() {
           />
 
           <Select
-            label="Period"
+            label="Periode"
             value={formData.period}
             onChange={(e) => setFormData({ ...formData, period: e.target.value })}
             options={periods}
@@ -398,7 +348,7 @@ export default function BudgetsPage() {
           />
 
           <Input
-            label="Start Date"
+            label="Tanggal mulai"
             type="date"
             value={formData.start_date}
             onChange={(e) => setFormData({ ...formData, start_date: e.target.value })}
@@ -406,7 +356,7 @@ export default function BudgetsPage() {
           />
 
           <Input
-            label="End Date (Optional)"
+            label="Tanggal akhir (opsional)"
             type="date"
             value={formData.end_date}
             onChange={(e) => setFormData({ ...formData, end_date: e.target.value })}
@@ -414,7 +364,7 @@ export default function BudgetsPage() {
           />
 
           <Input
-            label="Alert Threshold (%)"
+            label="Ambang peringatan (%)"
             type="number"
             min="1"
             max="100"
@@ -425,7 +375,7 @@ export default function BudgetsPage() {
 
           <div className="flex space-x-3 pt-4">
             <Button type="submit" variant="primary" className="flex-1">
-              {editingBudget ? 'Update Budget' : 'Create Budget'}
+              {editingBudget ? 'Simpan anggaran' : 'Buat anggaran'}
             </Button>
             <Button
               type="button"
@@ -433,7 +383,7 @@ export default function BudgetsPage() {
               className="flex-1"
               onClick={() => setIsModalOpen(false)}
             >
-              Cancel
+              Batal
             </Button>
           </div>
         </form>

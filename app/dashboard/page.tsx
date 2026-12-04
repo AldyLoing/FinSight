@@ -1,590 +1,247 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { createBrowserClient } from '@/lib/db';
-import { Navigation } from '@/components/Navigation';
-import { Card, CardHeader, CardTitle } from '@/components/ui/Card';
-import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
-import { Select } from '@/components/ui/Input';
-import { PieChartComponent } from '@/components/charts/Charts';
-import { getExchangeRates, convertCurrency, formatCurrency, SUPPORTED_CURRENCIES } from '@/lib/utils/currency';
 import Link from 'next/link';
-
-interface Account {
-  id: string;
-  name: string;
-  type: string;
-  balance: number;
-  currency: string;
-}
-
-interface Insight {
-  id: string;
-  type: string;
-  title: string;
-  summary: string;
-  severity: string;
-}
-
-interface Debt {
-  id: string;
-  name: string;
-  type: string;
-  description?: string;
-  currency?: string;
-  principal: number;
-  current_balance: number;
-  minimum_payment: number;
-  due_day?: number;
-  status: string;
-}
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { AlertCircle, ArrowDownLeft, ArrowRight, ArrowUpRight, BookOpen, Plus, Scale } from 'lucide-react';
+import { Navigation } from '@/components/Navigation';
+import { Cashflow } from '@/components/charts/Cashflow';
+import { TransactionForm, type TransactionAccount, type TransactionBudget, transactionCategories } from '@/components/transactions/TransactionForm';
+import { Button } from '@/components/ui/Button';
+import { Modal } from '@/components/ui/Modal';
+import { readJSON } from '@/lib/utils/request';
+import { browserTimezone, calendarDate, monthPattern } from '@/lib/utils/period';
+import { convertKnownRate, ledgerMoney, SUPPORTED_CURRENCIES } from '@/lib/utils/currency';
+import { isTransfer, type DashboardSummary } from '@/lib/finance/ledger';
 
 export default function DashboardPage() {
-  const [accounts, setAccounts] = useState<Account[]>([]);
-  const [insights, setInsights] = useState<Insight[]>([]);
-  const [transactions, setTransactions] = useState<any[]>([]);
-  const [budgets, setBudgets] = useState<any[]>([]);
-  const [goals, setGoals] = useState<any[]>([]);
-  const [debts, setDebts] = useState<Debt[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [exchangeRates, setExchangeRates] = useState<Record<string, number>>({});
-  const [displayCurrency, setDisplayCurrency] = useState<string>('IDR');
+  return <Suspense fallback={<DashboardFrame><p role="status">Memuat ringkasan…</p></DashboardFrame>}><Dashboard /></Suspense>;
+}
+
+function DashboardFrame({ children }: { children: React.ReactNode }) {
+  return <div className="min-h-dvh pb-20 lg:pb-0 lg:pl-52">
+    <Navigation />
+    <main className="mx-auto max-w-[1320px] space-y-4 px-4 py-4 sm:px-7 lg:py-7">{children}</main>
+  </div>;
+}
+
+function Dashboard() {
+  const params = useSearchParams();
+  const [timezone, setTimezone] = useState('');
+  const [monthDefault, setMonthDefault] = useState('');
+  const selected = params.get('month') || '';
+  const month = monthPattern.test(selected) ? selected : monthDefault;
+  const [currency, setCurrency] = useState('IDR');
+  const [accountState, setAccountState] = useState<{ accounts?: TransactionAccount[]; error?: string }>({});
+  const [summaryState, setSummaryState] = useState<{ key?: string; data?: DashboardSummary; error?: string }>({});
+  const [revision, setRevision] = useState(0);
+  const [chartVisible, setChartVisible] = useState(false);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const [budgets, setBudgets] = useState<TransactionBudget[] | null>(null);
+  const [formLoading, setFormLoading] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [showBalance, setShowBalance] = useState(false);
+  const [debtState, setDebtState] = useState<{ debts?: { current_balance: number; currency?: string; status: string }[]; error?: string }>({});
+  const [feedback, setFeedback] = useState('');
+  const [pendingReconciliation, setPendingReconciliation] = useState(false);
+  const key = month + '/' + currency;
+  const summary = summaryState.key === key ? summaryState.data : undefined;
+  const summaryError = summaryState.key === key ? summaryState.error : undefined;
+  const { accounts, error: accountsError } = accountState;
 
   useEffect(() => {
-    loadDashboardData();
-    loadExchangeRates();
+    const zone = browserTimezone();
+    setTimezone(zone);
+    setMonthDefault(calendarDate(new Date(), zone).slice(0, 7));
   }, []);
 
-  async function loadExchangeRates() {
-    const rates = await getExchangeRates();
-    setExchangeRates(rates);
-  }
-
-  async function loadDashboardData() {
+  const loadAccounts = useCallback(async (signal?: AbortSignal) => {
     try {
-      const supabase = createBrowserClient();
-      
-      // Check if user is authenticated
-      const { data: { session } } = await supabase.auth.getSession();
-      
-      if (!session) {
-        window.location.href = '/auth/login';
-        return;
-      }
-
-      // Fetch all data in parallel
-      const [accountsRes, transactionsRes, budgetsRes, goalsRes, insightsRes, debtsRes] = await Promise.all([
-        fetch('/api/accounts'),
-        fetch('/api/transactions?limit=5'),
-        fetch('/api/budgets?status=true'),
-        fetch('/api/goals'),
-        fetch('/api/insights?acknowledged=false'),
-        fetch('/api/debts')
-      ]);
-
-      if (accountsRes.ok) {
-        const data = await accountsRes.json();
-        setAccounts(data.accounts || []);
-      }
-
-      if (transactionsRes.ok) {
-        const data = await transactionsRes.json();
-        setTransactions(data.transactions || []);
-      }
-
-      if (budgetsRes.ok) {
-        const data = await budgetsRes.json();
-        setBudgets(data.budgets || []);
-      }
-
-      if (goalsRes.ok) {
-        const data = await goalsRes.json();
-        setGoals(data.goals || []);
-      }
-
-      if (insightsRes.ok) {
-        const data = await insightsRes.json();
-        setInsights(data.insights || []);
-      }
-
-      if (debtsRes.ok) {
-        const data = await debtsRes.json();
-        setDebts(data.debts || []);
-      }
+      const data = await readJSON<{accounts: TransactionAccount[]}>('/api/accounts', signal);
+      if (!signal?.aborted) setAccountState(data);
     } catch (error) {
-      console.error('Error loading dashboard:', error);
+      if (!signal?.aborted) setAccountState({ error: (error as Error).message });
+      throw error;
+    }
+  }, []);
+
+  useEffect(() => {
+    const abort = new AbortController();
+    void loadAccounts(abort.signal).catch(() => {});
+    return () => abort.abort();
+  }, [revision, loadAccounts]);
+
+  useEffect(() => {
+    if (!month || !timezone) return;
+    const abort = new AbortController();
+    const query = new URLSearchParams({ month, timezone, currency });
+    readJSON<DashboardSummary>('/api/dashboard/summary?' + query, abort.signal)
+      .then(data => { if (!abort.signal.aborted) setSummaryState({ key, data }); })
+      .catch(error => { if (!abort.signal.aborted) setSummaryState({ key, error: error.message }); });
+    return () => abort.abort();
+  }, [month, timezone, currency, key, revision]);
+
+  useEffect(() => {
+    if (!showBalance) return;
+    const abort = new AbortController();
+    readJSON<{ debts: { current_balance: number; currency?: string; status: string }[] }>('/api/debts', abort.signal)
+      .then(data => { if (!abort.signal.aborted) setDebtState(data); })
+      .catch(error => { if (!abort.signal.aborted) setDebtState({ error: error.message }); });
+    return () => abort.abort();
+  }, [showBalance, revision]);
+
+  async function openForm(event: React.MouseEvent<HTMLButtonElement>) {
+    trigger.current = event.currentTarget;
+    setFormLoading(true);
+    setFormError('');
+    try {
+      const data = await readJSON<{budgets: TransactionBudget[]}>('/api/budgets?includeSpent=false');
+      setBudgets(data.budgets);
+    } catch {
+      setFormError('Anggaran belum bisa dimuat. Coba buka formulir lagi.');
     } finally {
-      setLoading(false);
+      setFormLoading(false);
     }
   }
 
-  const totalBalance = accounts.reduce((sum, acc) => {
-    const converted = convertCurrency(acc.balance, acc.currency || 'IDR', displayCurrency, exchangeRates);
-    return sum + converted;
-  }, 0);
-
-  const totalAssets = accounts
-    .filter(acc => acc.type !== 'credit' && acc.type !== 'loan')
-    .reduce((sum, acc) => {
-      const converted = convertCurrency(acc.balance, acc.currency || 'IDR', displayCurrency, exchangeRates);
-      return sum + (converted > 0 ? converted : 0);
-    }, 0);
-
-  const totalLiabilities = accounts
-    .filter(acc => acc.type === 'credit' || acc.type === 'loan')
-    .reduce((sum, acc) => {
-      const converted = convertCurrency(Math.abs(acc.balance), acc.currency || 'IDR', displayCurrency, exchangeRates);
-      return sum + converted;
-    }, 0);
-
-  const activeDebts = debts.filter(d => d.status === 'active');
-
-  const totalDebt = activeDebts.reduce(
-    (sum, d) =>
-      sum + convertCurrency(d.current_balance, d.currency || 'USD', displayCurrency, exchangeRates),
-    0
-  );
-
-  const netWorth = totalAssets - totalLiabilities - totalDebt;
-
-  function startOfToday(): Date {
-    const now = new Date();
-    return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const amountList = accounts?.map(account => ({ ...account,
+    converted: convertKnownRate(account.balance, account.currency, currency, summary?.rates ?? {}) }));
+  const balance = amountList && amountList.every(item => item.converted !== null)
+    ? amountList.reduce((sum, item) => sum + item.converted!, 0) : null;
+  const assets = amountList?.filter(item => !['credit', 'loan'].includes(item.type));
+  const obligations = amountList?.filter(item => ['credit', 'loan'].includes(item.type));
+  const debtValues = debtState.debts?.filter(debt => debt.status === 'active').map(debt =>
+    convertKnownRate(debt.current_balance, debt.currency || 'USD', currency, summary?.rates ?? {}));
+  const netWorth = amountList?.every(item => item.converted !== null) && debtValues?.every(value => value !== null)
+    ? (assets?.reduce((sum, item) => sum + Math.max(item.converted!, 0), 0) ?? 0)
+      - (obligations?.reduce((sum, item) => sum + Math.abs(item.converted!), 0) ?? 0)
+      - debtValues.reduce<number>((sum, amount) => sum + amount!, 0)
+    : null;
+  const dateLabel = month && new Intl.DateTimeFormat('id-ID', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(month + '-01T00:00:00Z'));
+  const metrics = [
+    { label: 'Masuk', value: summary?.totals.income, icon: ArrowDownLeft },
+    { label: 'Keluar', value: summary?.totals.expense, icon: ArrowUpRight },
+    { label: 'Selisih', value: summary?.totals.net, icon: Scale },
+  ];
+  const record = (className: string) => accounts && (accounts.length
+    ? <Button className={className} isLoading={formLoading} disabled={pendingReconciliation} onClick={openForm}><Plus aria-hidden size={19} />Catat transaksi</Button>
+    : <Link className={'action ' + className} href="/accounts?new=1"><Plus aria-hidden size={19} />Tambah rekening pertama</Link>);
+  function retry() {
+    setSummaryState({});
+    setRevision(value => value + 1);
   }
 
-  function nextDueDate(dueDay: number): Date {
-    const today = startOfToday();
-    let d = new Date(today.getFullYear(), today.getMonth(), dueDay);
-    if (d < today) {
-      d = new Date(today.getFullYear(), today.getMonth() + 1, dueDay);
-    }
-    return d;
-  }
-
-  const upcomingPayments = activeDebts
-    .filter(d => d.due_day != null)
-    .map(d => {
-      const date = nextDueDate(d.due_day as number);
-      const daysLeft = Math.round((date.getTime() - startOfToday().getTime()) / 86400000);
-      return { debt: d, date, daysLeft };
-    })
-    .sort((a, b) => a.date.getTime() - b.date.getTime());
-
-  function formatDateShort(d: Date): string {
-    return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
-  }
-
-  function daysUntil(date: Date): number {
-    return Math.max(Math.ceil((date.getTime() - startOfToday().getTime()) / 86400000), 1);
-  }
-
-  const debtPayoffs = activeDebts.map((debt) => {
-    const srcCurrency = debt.currency || 'USD';
-    const balance = convertCurrency(debt.current_balance, srcCurrency, displayCurrency, exchangeRates);
-    const minPayment = convertCurrency(debt.minimum_payment, srcCurrency, displayCurrency, exchangeRates);
-    const nextPayment = Math.min(balance, minPayment);
-    if (debt.due_day == null) {
-      return { debt, nextPayment, perDay: null as number | null, nextDate: null as Date | null };
-    }
-    const nextDate = nextDueDate(debt.due_day);
-    const days = daysUntil(nextDate);
-    return { debt, nextPayment, perDay: Math.ceil(nextPayment / days), nextDate };
-  });
-
-  const sumNextPayments = debtPayoffs.reduce((sum, p) => sum + p.nextPayment, 0);
-
-  const nearestPayoffDate = debtPayoffs.reduce<Date | null>(
-    (acc, p) => (p.nextDate && (!acc || p.nextDate < acc) ? p.nextDate : acc),
-    null
-  );
-
-  const nearestDays = nearestPayoffDate ? daysUntil(nearestPayoffDate) : 0;
-  const netDailyNeeded = nearestDays > 0
-    ? Math.max(Math.ceil((sumNextPayments - totalAssets) / nearestDays), 0)
-    : 0;
-
-  // Calculate transaction net (income - expenses)
-  const transactionNet = transactions.reduce((sum, tx) => {
-    const txCurrency = tx.currency || 'USD';
-    const converted = convertCurrency(Math.abs(tx.amount || 0), txCurrency, displayCurrency, exchangeRates);
-    return sum + (tx.amount >= 0 ? converted : -converted);
-  }, 0);
-
-  // Chart data
-  const accountsChartData = accounts.map(acc => ({
-    name: acc.name,
-    value: Math.abs(convertCurrency(acc.balance, acc.currency || 'IDR', displayCurrency, exchangeRates)),
-  }));
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-gray-50">
-        <Navigation />
-        <div className="flex items-center justify-center h-[calc(100vh-4rem)]">
-          <div className="text-center">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
-            <p className="text-gray-600">Loading your financial data...</p>
-          </div>
-        </div>
+  return <DashboardFrame>
+    <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+      <h1 className="page-title">Ringkasan</h1>
+      <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
+        <input aria-label="Bulan ringkasan" className="field min-w-0 flex-1 sm:w-48" type="month" value={month} max={monthDefault || undefined}
+          onChange={event => { if (monthPattern.test(event.target.value)) window.history.pushState(null, '', '?month=' + event.target.value); }} />
+        <select aria-label="Mata uang tampilan" className="field w-auto shrink-0" value={currency} onChange={e => setCurrency(e.target.value)}>
+          {SUPPORTED_CURRENCIES.map(item => <option key={item.code}>{item.code}</option>)}
+        </select>
+        {record('!hidden lg:!inline-flex')}
       </div>
-    );
-  }
-
-  return (
-    <div className="min-h-screen bg-gray-50">
-      <Navigation />
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="mb-8 flex items-center justify-between">
-          <div>
-            <h1 className="text-3xl font-bold text-gray-900">Dashboard</h1>
-            <p className="text-gray-600 mt-2">Welcome back! Here&apos;s your financial overview.</p>
-          </div>
-          <Select
-            value={displayCurrency}
-            onChange={(e) => setDisplayCurrency(e.target.value)}
-            options={SUPPORTED_CURRENCIES.map(c => ({ value: c.code, label: `${c.symbol} ${c.code}` }))}
-          />
-        </div>
-
-        {/* Summary Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-          <Card hover>
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-gray-600 mb-1">Net Worth</p>
-                <p className={`text-2xl font-bold ${netWorth >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                  {formatCurrency(netWorth, displayCurrency)}
-                </p>
-              </div>
-              <div className="text-4xl">💰</div>
-            </div>
-          </Card>
-
-          <Card hover>
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-gray-600 mb-1">Total Assets</p>
-                <p className="text-2xl font-bold text-blue-600">
-                  {formatCurrency(totalAssets, displayCurrency)}
-                </p>
-              </div>
-              <div className="text-4xl">📈</div>
-            </div>
-          </Card>
-
-          <Card hover>
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-gray-600 mb-1">Total Debt</p>
-                <p className="text-2xl font-bold text-red-600">
-                  {formatCurrency(totalDebt, displayCurrency)}
-                </p>
-              </div>
-              <div className="text-4xl">💳</div>
-            </div>
-          </Card>
-
-          <Card hover>
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-gray-600 mb-1">Transaction Net</p>
-                <p className={`text-2xl font-bold ${transactionNet >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                  {formatCurrency(transactionNet, displayCurrency)}
-                </p>
-              </div>
-              <div className="text-4xl">💸</div>
-            </div>
-          </Card>
-        </div>
-
-        {/* Debts Section */}
-        {activeDebts.length > 0 && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-            {/* Active Debts */}
-            <Card>
-              <CardHeader>
-                <div className="flex items-center justify-between">
-                  <CardTitle>Active Debts</CardTitle>
-                  <Link href="/debts">
-                    <Button variant="outline" size="sm">View All</Button>
-                  </Link>
-                </div>
-              </CardHeader>
-              <div className="space-y-3">
-                {debtPayoffs.map(({ debt, perDay, nextDate }) => {
-                  const srcCurrency = debt.currency || 'USD';
-                  const balance = convertCurrency(debt.current_balance, srcCurrency, displayCurrency, exchangeRates);
-                  const minPayment = convertCurrency(debt.minimum_payment, srcCurrency, displayCurrency, exchangeRates);
-                  const percentage = debt.principal > 0
-                    ? ((debt.principal - debt.current_balance) / debt.principal) * 100
-                    : 0;
-                  return (
-                    <div key={debt.id} className="p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors">
-                      <div className="flex items-center justify-between mb-1">
-                        <p className="font-medium text-gray-900">{debt.name}</p>
-                        <p className="font-semibold text-red-600">{formatCurrency(balance, displayCurrency)}</p>
-                      </div>
-                      <div className="flex items-center justify-between text-xs text-gray-500 mb-1">
-                        <span>
-                          Cicilan {formatCurrency(minPayment, displayCurrency)}/bln
-                          {debt.due_day != null && ` · tgl ${debt.due_day}`}
-                        </span>
-                        <span>{percentage.toFixed(0)}% lunas</span>
-                      </div>
-                      <div className="w-full bg-gray-200 rounded-full h-1.5">
-                        <div
-                          className="h-1.5 rounded-full bg-blue-600 transition-all"
-                          style={{ width: `${Math.min(Math.max(percentage, 0), 100)}%` }}
-                        />
-                      </div>
-                      {perDay != null && nextDate && (
-                        <p className="text-xs text-blue-600 mt-1">
-                          ≈ {formatCurrency(perDay, displayCurrency)}/hari · siap tgl {formatDateShort(nextDate)}
-                        </p>
-                      )}
-                    </div>
-                  );
-                })}
-                <div className="pt-3 border-t border-gray-200 space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-gray-900">Total</span>
-                    <span className="font-semibold text-red-600">{formatCurrency(totalDebt, displayCurrency)}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm text-gray-600">
-                      Setelah kas ({formatCurrency(totalAssets, displayCurrency)})
-                    </span>
-                    <span className="text-sm font-semibold text-blue-600">
-                      {totalAssets >= sumNextPayments
-                        ? 'tertutup kas'
-                        : `≈ ${formatCurrency(netDailyNeeded, displayCurrency)}/hari${
-                            nearestPayoffDate ? ` · tagihan terdekat ${formatDateShort(nearestPayoffDate)}` : ''
-                          }`}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </Card>
-
-            {/* Upcoming Payments */}
-            <Card>
-              <CardHeader>
-                <CardTitle>Upcoming Payments</CardTitle>
-              </CardHeader>
-              <div className="space-y-3">
-                {upcomingPayments.map(({ debt, date, daysLeft }) => {
-                  const srcCurrency = debt.currency || 'USD';
-                  const amountDue = convertCurrency(debt.minimum_payment, srcCurrency, displayCurrency, exchangeRates);
-                  return (
-                    <div key={debt.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors">
-                      <div>
-                        <p className="font-medium text-gray-900">{debt.name}</p>
-                        <p className="text-sm text-gray-500">
-                          {formatDateShort(date)}
-                        </p>
-                      </div>
-                      <div className="text-right">
-                        <p className="font-semibold text-gray-900">{formatCurrency(amountDue, displayCurrency)}</p>
-                        <Badge
-                          variant={daysLeft <= 7 ? 'danger' : daysLeft <= 14 ? 'warning' : 'info'}
-                          size="sm"
-                          className="mt-1"
-                        >
-                          {daysLeft === 0 ? 'today' : `in ${daysLeft} days`}
-                        </Badge>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </Card>
-          </div>
-        )}
-
-        {/* Charts & Activity Row */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-          <Card>
-            <CardHeader>
-              <CardTitle>Accounts Distribution</CardTitle>
-            </CardHeader>
-            {accountsChartData.length > 0 ? (
-              <PieChartComponent data={accountsChartData} title="" />
-            ) : (
-              <div className="text-center py-12 text-gray-500">
-                <p className="mb-4">📊 No accounts yet</p>
-                <Link href="/accounts">
-                  <Button variant="primary" size="sm">Add Your First Account</Button>
-                </Link>
-              </div>
-            )}
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <div className="flex items-center justify-between">
-                <CardTitle>Recent Transactions</CardTitle>
-                <Link href="/transactions">
-                  <Button variant="outline" size="sm">View All</Button>
-                </Link>
-              </div>
-            </CardHeader>
-            {transactions.length === 0 ? (
-              <div className="text-center py-12 text-gray-500">
-                <p className="mb-4">📝 No transactions yet</p>
-                <Link href="/transactions">
-                  <Button variant="primary" size="sm">Add Transaction</Button>
-                </Link>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {transactions.slice(0, 5).map((tx: any) => {
-                  const txCurrency = tx.currency || 'USD';
-                  const convertedAmount = convertCurrency(Math.abs(tx.amount || 0), txCurrency, displayCurrency, exchangeRates);
-                  
-                  return (
-                    <div key={tx.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors">
-                      <div className="flex items-center space-x-3">
-                        <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold ${
-                          tx.type === 'income' ? 'bg-green-100 text-green-600' : 'bg-red-100 text-red-600'
-                        }`}>
-                          {tx.type === 'income' ? '↓' : '↑'}
-                        </div>
-                        <div>
-                          <p className="font-medium text-gray-900">{tx.description}</p>
-                          <p className="text-sm text-gray-500">{new Date(tx.date).toLocaleDateString()}</p>
-                        </div>
-                      </div>
-                      <div className={`font-semibold ${tx.type === 'income' ? 'text-green-600' : 'text-red-600'}`}>
-                        {tx.type === 'income' ? '+' : '-'}{formatCurrency(convertedAmount, displayCurrency)}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </Card>
-        </div>
-
-        {/* Insights & Budgets */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-          {/* AI Insights */}
-          <Card>
-            <CardHeader>
-              <div className="flex items-center justify-between">
-                <CardTitle>AI Insights & Alerts</CardTitle>
-                <Link href="/insights">
-                  <Button variant="outline" size="sm">View All</Button>
-                </Link>
-              </div>
-            </CardHeader>
-            {insights.length === 0 ? (
-              <div className="text-center py-12 text-gray-500">
-                <p>💡 No new insights. Check back later!</p>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {insights.slice(0, 4).map((insight) => (
-                  <div key={insight.id} className="p-4 bg-blue-50 rounded-lg border border-blue-200">
-                    <div className="flex items-start justify-between mb-2">
-                      <Badge variant={insight.severity === 'high' ? 'danger' : insight.severity === 'medium' ? 'warning' : 'info'}>
-                        {insight.type}
-                      </Badge>
-                    </div>
-                    <h4 className="font-medium text-gray-900 mb-1">{insight.title}</h4>
-                    <p className="text-sm text-gray-600">{insight.summary}</p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </Card>
-
-          {/* Budget Progress */}
-          <Card>
-            <CardHeader>
-              <div className="flex items-center justify-between">
-                <CardTitle>Budget Progress</CardTitle>
-                <Link href="/budgets">
-                  <Button variant="outline" size="sm">Manage Budgets</Button>
-                </Link>
-              </div>
-            </CardHeader>
-            {budgets.length === 0 ? (
-              <div className="text-center py-12 text-gray-500">
-                <p className="mb-4">🎯 No budgets set yet</p>
-                <Link href="/budgets">
-                  <Button variant="primary" size="sm">Create Budget</Button>
-                </Link>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {budgets.slice(0, 4).map((budget: any) => {
-                  const spent = budget.spent || 0;
-                  const total = budget.total_amount || budget.amount || 0;
-                  const budgetCurrency = budget.currency || 'USD';
-                  const convertedSpent = convertCurrency(spent, budgetCurrency, displayCurrency, exchangeRates);
-                  const convertedTotal = convertCurrency(total, budgetCurrency, displayCurrency, exchangeRates);
-                  const percentage = total > 0 ? (spent / total) * 100 : 0;
-                  return (
-                    <div key={budget.id} className="p-4 bg-gray-50 rounded-lg">
-                      <div className="flex items-center justify-between mb-2">
-                        <h4 className="font-medium text-gray-900">{budget.name || budget.category}</h4>
-                        <Badge variant={percentage > 90 ? 'danger' : percentage > 70 ? 'warning' : 'success'}>
-                          {percentage.toFixed(0)}%
-                        </Badge>
-                      </div>
-                      <div className="w-full bg-gray-200 rounded-full h-2 mb-2">
-                        <div 
-                          className={`h-2 rounded-full transition-all ${
-                            percentage > 90 ? 'bg-red-600' : percentage > 70 ? 'bg-yellow-500' : 'bg-green-600'
-                          }`}
-                          style={{ width: `${Math.min(percentage, 100)}%` }}
-                        />
-                      </div>
-                      <p className="text-sm text-gray-600">
-                        {formatCurrency(convertedSpent, displayCurrency)} of {formatCurrency(convertedTotal, displayCurrency)}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </Card>
-        </div>
-
-        {/* Quick Actions */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Quick Actions</CardTitle>
-          </CardHeader>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <Link href="/transactions">
-              <div className="p-6 text-center bg-blue-50 rounded-lg hover:bg-blue-100 transition-colors cursor-pointer">
-                <div className="text-3xl mb-2">📝</div>
-                <p className="font-medium text-gray-900">Add Transaction</p>
-              </div>
-            </Link>
-            <Link href="/accounts">
-              <div className="p-6 text-center bg-green-50 rounded-lg hover:bg-green-100 transition-colors cursor-pointer">
-                <div className="text-3xl mb-2">💰</div>
-                <p className="font-medium text-gray-900">Manage Accounts</p>
-              </div>
-            </Link>
-            <Link href="/budgets">
-              <div className="p-6 text-center bg-purple-50 rounded-lg hover:bg-purple-100 transition-colors cursor-pointer">
-                <div className="text-3xl mb-2">🎯</div>
-                <p className="font-medium text-gray-900">Set Budget</p>
-              </div>
-            </Link>
-            <Link href="/goals">
-              <div className="p-6 text-center bg-yellow-50 rounded-lg hover:bg-yellow-100 transition-colors cursor-pointer">
-                <div className="text-3xl mb-2">🏆</div>
-                <p className="font-medium text-gray-900">Track Goals</p>
-              </div>
-            </Link>
-          </div>
-        </Card>
+    </header>
+    <section aria-labelledby="balance-title" className="relative flex items-center justify-between gap-3 rounded-xl bg-pine px-4 py-3 text-white sm:px-6 sm:py-4">
+      <div className="min-w-0">
+        <h2 id="balance-title" className="text-base font-bold sm:text-xl">Saldo saat ini</h2>
+        <p className="break-words font-serif text-[32px] font-bold leading-tight tabular-nums lg:text-[44px]">
+          {accountState.accounts || accountsError ? ledgerMoney(balance, currency) : '…'}
+        </p>
+        {accountsError ? <p className="text-sm" role="alert">{accountsError} <button onClick={retry} className="underline">Coba lagi</button></p>
+          : accounts && balance === null ? <p className="text-sm">Kurs saldo belum tersedia.</p> : null}
+        {summary?.rateStatus === 'fallback' && balance !== null && <p className="text-xs text-[#dce8d4]">Perkiraan kurs</p>}
+        {!!accounts?.length && <button className="inline-flex min-h-11 items-center gap-1 text-xs text-[#dce8d4] underline-offset-4 hover:underline" onClick={() => setShowBalance(true)}>
+          Detail saldo <ArrowRight size={14} aria-hidden />
+        </button>}
       </div>
+      <BookOpen aria-hidden size={82} strokeWidth={1.05} className="w-12 shrink-0 rotate-[-10deg] text-[#c1d5bb] sm:w-20" />
+    </section>
+    {record('w-full lg:!hidden')}
+    {formError && <p className="error-message" role="alert">{formError}</p>}
+    {feedback && <p role="status" className="rounded-lg bg-sage p-3 text-sm">{feedback}</p>}
+    {pendingReconciliation && <p role="alert" className="error-message">Hasil simpan belum pasti. <Link href="/transactions" className="font-semibold underline">Periksa riwayat</Link> · <button className="underline" onClick={() => { setPendingReconciliation(false); retry(); }}>Sudah diperiksa</button></p>}
+    {summaryError ? <div className="panel" role="alert">{summaryError} {summaryError.startsWith('Sesi') ? <Link className="text-accent underline" href="/auth/login">Masuk kembali</Link> : <Button variant="outline" onClick={retry}>Coba lagi</Button>}</div> :
+      <>
+        <section className="panel max-sm:!py-3" aria-labelledby="monthly-title" aria-busy={!summary}>
+          <h2 id="monthly-title" className="section-title mb-1 sm:mb-3">Ringkasan {dateLabel || 'bulanan'}</h2>
+          <dl className="divide-y divide-line sm:grid sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+            {metrics.map(({ label, value, icon: Icon }, i) => <div key={label} className={`flex min-w-0 items-center gap-2 py-2 sm:px-3 ${i === 2 ? 'max-sm:hidden' : ''}`}>
+              <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ${i === 1 ? 'bg-warning text-warning-ink' : 'bg-sage text-accent'}`}><Icon size={17} aria-hidden /></span>
+              <div className="flex min-w-0 flex-1 items-center justify-between gap-2 sm:block">
+                <dt className="text-sm text-muted">{label}</dt>
+                <dd className="break-words text-right font-serif text-xl font-bold tabular-nums sm:text-left">{summary ? ledgerMoney(value ?? null, currency, i === 2) : '…'}</dd>
+              </div>
+            </div>)}
+          </dl>
+          {summary?.unavailable && <p className="text-sm text-muted">Sebagian kurs tidak tersedia. Nominal asli tetap terlihat di riwayat.</p>}
+          {summary?.rateStatus === 'fallback' && <p className="mt-1 text-xs text-muted">Konversi memakai perkiraan kurs.</p>}
+          <button className="min-h-11 text-sm font-semibold text-accent sm:hidden" aria-expanded={chartVisible} onClick={() => setChartVisible(value => !value)}>
+            {chartVisible ? 'Sembunyikan arus kas' : 'Lihat arus kas'}
+          </button>
+        </section>
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+          <section className={`panel ${chartVisible ? '' : 'hidden sm:block'}`} aria-labelledby="chart-title">
+            <h2 id="chart-title" className="section-title">Arus kas</h2>
+            {!summary ? <div className="mt-3 h-44 rounded bg-paper" role="status"><span className="sr-only">Memuat grafik…</span></div>
+              : summary.unavailable ? <p className="mt-2 text-muted">Grafik menunggu kurs yang tersedia.</p> : <Cashflow summary={summary} />}
+            <p className="mt-2 text-sm text-muted sm:hidden">Selisih {ledgerMoney(summary?.totals.net ?? null, currency, true)}</p>
+          </section>
+          <section className={`panel max-sm:!py-3 ${summary?.attention ? '!bg-warning text-warning-ink' : ''}`} aria-labelledby="attention-title">
+            <h2 id="attention-title" className="section-title flex items-center gap-2"><AlertCircle size={21} aria-hidden />Perlu perhatian</h2>
+            {summary?.attention ? <>
+              <p className="mt-2 text-sm sm:mt-4">{summary.attention.name} {summary.attention.status === 'exceeded' ? 'melebihi anggaran' : 'tersisa'}</p>
+              <p className="font-serif text-3xl font-bold tabular-nums">{ledgerMoney(Math.abs(summary.attention.remaining!), summary.attention.currency)}</p>
+              {summary.attention.end_date && <p className="mt-1 text-sm">Sampai {new Date(summary.attention.end_date + 'T00:00:00').toLocaleDateString('id-ID')}</p>}
+              <Link className="action mt-2 sm:mt-4" href={'/budgets#anggaran-' + summary.attention.id}>Lihat anggaran <ArrowRight size={16} aria-hidden /></Link>
+            </> : <>
+              <p className="my-3 text-sm text-muted">{!summary ? 'Memuat anggaran…' : summary.budgetUnavailable ? 'Status anggaran periode ini belum tersedia.' : 'Tidak ada anggaran yang mencapai ambang peringatan.'}</p>
+              <Link className="inline-flex min-h-11 items-center text-sm font-semibold text-accent hover:underline" href="/budgets">Lihat anggaran <ArrowRight className="ml-2" size={16} aria-hidden /></Link>
+            </>}
+          </section>
+        </div>
+        <section className="panel" aria-labelledby="recent-title">
+          <div className="flex flex-wrap items-center justify-between gap-x-2"><h2 id="recent-title" className="section-title">Transaksi terbaru</h2>
+            <Link className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-accent hover:underline" href={'/transactions?month=' + month}>Lihat semua <ArrowRight size={15} aria-hidden /></Link></div>
+          {!summary ? <p className="text-sm text-muted" role="status">Memuat transaksi…</p> : !summary.recent.length
+            ? <p className="py-3 text-sm text-muted">Belum ada transaksi pada bulan ini.</p>
+            : <>
+              <div className="hidden grid-cols-[9rem_minmax(0,1fr)_minmax(0,.6fr)_auto] gap-3 py-2 text-sm font-medium text-muted sm:grid">
+                <span>Tanggal</span><span>Keterangan</span><span>Kategori</span><span>Jumlah</span>
+              </div>
+              <ul className="divide-y divide-line border-t border-line">
+              {summary.recent.map(row => <li key={row.id}>
+                <Link className="grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 hover:bg-paper sm:grid-cols-[9rem_minmax(0,1fr)_minmax(0,.6fr)_auto]" href={'/transactions?month=' + month + '&id=' + row.id}>
+                  <span className="max-sm:order-3 text-xs text-muted sm:text-sm">{new Date(row.occurred_at).toLocaleDateString('id-ID', { timeZone: timezone, day: 'numeric', month: 'short' })}</span>
+                  <span className="break-words text-sm font-medium">{row.description || 'Transaksi'}</span>
+                  <span className="hidden break-words text-sm text-muted sm:block">{isTransfer(row) ? 'Transfer' : transactionCategories.find(item => item.value === row.category)?.label || row.category || '—'}</span>
+                  <span className={`text-right text-sm font-semibold tabular-nums ${row.amount > 0 ? 'text-accent' : ''}`}>{ledgerMoney(row.amount, row.currency, true)}</span>
+                </Link>
+              </li>)}
+            </ul></>}
+        </section>
+      </>}
+    <div className="flex gap-4 text-sm font-semibold text-accent">
+      <Link className="inline-flex min-h-11 items-center hover:underline" href="/insights">Analisis</Link>
+      <Link className="inline-flex min-h-11 items-center hover:underline" href="/forecast">Proyeksi</Link>
     </div>
-  );
+    {budgets && accounts && <TransactionForm accounts={accounts} budgets={budgets} restoreFocus={trigger.current} onClose={() => setBudgets(null)} onSaved={() => {
+      setBudgets(null); setFeedback('Transaksi tersimpan.'); retry();
+    }} onUncertain={() => setPendingReconciliation(true)} onReconcile={async () => { await loadAccounts(); setRevision(value => value + 1); setPendingReconciliation(true); }} />}
+    <Modal isOpen={showBalance} title="Detail saldo" onClose={() => setShowBalance(false)}>
+      {[{ label: 'Aset', items: assets }, { label: 'Kewajiban rekening', items: obligations }].map(group => <section key={group.label} className="mb-4">
+        <h3 className="section-title">{group.label}</h3>
+        <ul className="divide-y divide-line">{group.items?.map(item => <li key={item.id} className="flex justify-between gap-3 py-2">
+          <span>{item.name}</span><span className="text-right tabular-nums">{ledgerMoney(item.balance, item.currency)}</span></li>)}</ul>
+        {!group.items?.length && <p className="text-muted">Belum ada rekening.</p>}
+      </section>)}
+      <div className="border-t border-line pt-3">
+        <p className="text-sm text-muted">Kekayaan bersih setelah utang</p>
+        <p className="font-serif text-xl font-bold tabular-nums">{ledgerMoney(netWorth, currency)}</p>
+        {debtState.error && <p role="alert" className="text-sm text-danger">{debtState.error}</p>}
+      </div>
+      <Link className="inline-flex min-h-11 items-center text-accent underline" href="/debts">Lihat utang dan jadwal cicilan</Link>
+    </Modal>
+  </DashboardFrame>;
 }

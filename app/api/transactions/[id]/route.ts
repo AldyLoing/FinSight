@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient, getAuthUser } from '@/lib/db-server';
 import { handleApiError, parseBody } from '@/lib/api';
 import { transactionUpdateSchema } from '@/lib/validation';
+import { checkTransactionReferences } from '@/lib/finance/transaction-references';
 
 export async function GET(
   req: NextRequest,
@@ -34,6 +35,7 @@ export async function PATCH(
     const supabase = createServerClient();
     const user = await getAuthUser(supabase);
     const body = await parseBody(req, transactionUpdateSchema);
+    await checkTransactionReferences(supabase, user.id, body);
 
     const { data: transaction, error } = await supabase
       .from('transactions')
@@ -59,14 +61,7 @@ export async function PUT(
     const supabase = createServerClient();
     const user = await getAuthUser(supabase);
     const body = await parseBody(req, transactionUpdateSchema);
-
-    // Get old transaction to reverse its effect on account balance
-    const { data: oldTransaction } = await supabase
-      .from('transactions')
-      .select('account_id, amount')
-      .eq('id', params.id)
-      .eq('user_id', user.id)
-      .single();
+    await checkTransactionReferences(supabase, user.id, body);
 
     // Update transaction
     const { data: transaction, error } = await supabase
@@ -95,14 +90,6 @@ export async function DELETE(
   try {
     const supabase = createServerClient();
     const user = await getAuthUser(supabase);
-
-    // Get transaction to reverse its effect on account balance
-    const { data: transaction } = await supabase
-      .from('transactions')
-      .select('account_id, amount')
-      .eq('id', params.id)
-      .eq('user_id', user.id)
-      .single();
 
     // Delete transaction
     const { error } = await supabase

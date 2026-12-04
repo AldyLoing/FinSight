@@ -20,6 +20,8 @@ export interface ForecastSummary {
 }
 
 export interface ForecastDetails {
+  currency?: string;
+  rate_status?: 'live' | 'fallback' | 'not_needed';
   daily_points: Array<{
     date: string;
     predicted_balance: number;

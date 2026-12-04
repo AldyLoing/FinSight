@@ -1,401 +1,132 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { createBrowserClient } from '@/lib/db';
+import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Navigation } from '@/components/Navigation';
-import { Card, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
-import { Badge } from '@/components/ui/Badge';
-import { LineChartComponent, AreaChartComponent } from '@/components/charts/Charts';
 import { Select } from '@/components/ui/Input';
+import { ledgerMoney } from '@/lib/utils/currency';
+import { readJSON } from '@/lib/utils/request';
+import type { Forecast } from '@/lib/models/forecast';
 
-interface Forecast {
-  id: string;
-  forecast_date: string;
-  predicted_balance: number;
-  confidence: number;
-  scenario: string;
-  data?: any;
-  created_at: string;
-}
+type Scenario = 'realistic' | 'optimistic' | 'pessimistic';
+type StoredForecast = Partial<Forecast> & { id: string; forecast_date?: string; predicted_balance?: number; confidence?: number };
+const scenarios = [
+  { value: 'realistic', label: 'Dasar' },
+  { value: 'optimistic', label: 'Optimistis' },
+  { value: 'pessimistic', label: 'Pesimistis' },
+];
+const horizons = [30, 60, 90, 180].map(days => ({ value: String(days), label: days + ' hari' }));
 
 export default function ForecastPage() {
-  const [forecasts, setForecasts] = useState<Forecast[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<StoredForecast[]>();
   const [generating, setGenerating] = useState(false);
-  const [scenario, setScenario] = useState('balanced');
+  const [error, setError] = useState('');
+  const [days, setDays] = useState('90');
+  const [scenario, setScenario] = useState<Scenario>('realistic');
+  const [selected, setSelected] = useState('');
 
-  useEffect(() => {
-    checkAuth();
-    fetchForecasts();
-  }, []);
-
-  async function checkAuth() {
-    const supabase = createBrowserClient();
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) {
-      window.location.href = '/auth/login';
-    }
-  }
-
-  async function fetchForecasts() {
+  async function load() {
+    setError('');
     try {
-      const res = await fetch('/api/forecast');
-      if (res.ok) {
-        const data = await res.json();
-        setForecasts(data.forecasts || []);
-      }
+      const result = await readJSON<{forecasts: StoredForecast[]}>('/api/forecast');
+      setItems(result.forecasts);
     } catch (error) {
-      console.error('Error fetching forecasts:', error);
-    } finally {
-      setLoading(false);
+      setError((error as Error).message);
     }
   }
+  useEffect(() => { void load(); }, []);
 
-  async function generateForecast() {
+  async function generate() {
+    setGenerating(true);
+    setError('');
     try {
-      setGenerating(true);
-      const res = await fetch('/api/forecast', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          days: 90,
-          scenario 
-        }),
+      const response = await fetch('/api/forecast', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ horizon_days: Number(days) }),
       });
-      
-      if (res.ok) {
-        await fetchForecasts();
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        setError(response.status === 400 && data.error ? data.error : 'Proyeksi belum bisa dibuat. Coba lagi.');
+        return;
       }
-    } catch (error) {
-      console.error('Error generating forecast:', error);
+      const result: { forecast: StoredForecast } = await response.json();
+      setItems(previous => [result.forecast, ...(previous ?? []).filter(row => row.id !== result.forecast.id)].slice(0, 10));
+      setSelected(result.forecast.id);
+    } catch {
+      setError('Proyeksi belum bisa dimuat. Periksa koneksi dan muat ulang daftar.');
     } finally {
       setGenerating(false);
     }
   }
 
-  // Prepare chart data
-  const chartData = forecasts.map((f) => ({
-    name: new Date(f.forecast_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-    date: new Date(f.forecast_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-    value: f.predicted_balance ?? 0,
-    balance: f.predicted_balance ?? 0,
-    confidence: (f.confidence ?? 0) * 100,
+  const forecast = items?.find(item => item.id === selected) || items?.[0];
+  const points = forecast?.details?.daily_points ?? (forecast?.forecast_date && forecast.predicted_balance != null
+    ? [{ date: forecast.forecast_date, predicted_balance: forecast.predicted_balance, confidence: forecast.confidence ?? 0 }] : []);
+  const cash = forecast?.details?.currency;
+  const format = (value: number) => cash ? ledgerMoney(value, cash) : new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(value);
+  const base = forecast?.summary?.starting_balance;
+  const target = forecast?.details?.scenarios?.[scenario];
+  const chartData = points.map((point, index) => ({
+    date: point.date,
+    balance: scenario !== 'realistic' && base != null && target != null
+      ? base + (target - base) * (index + 1) / points.length
+      : point.predicted_balance,
   }));
+  const projected = chartData.at(-1)?.balance;
+  const minimum = chartData.length ? Math.min(...chartData.map(point => point.balance)) : undefined;
 
-  // Calculate statistics
-  const avgBalance = forecasts.length > 0
-    ? forecasts.reduce((sum, f) => sum + (f.predicted_balance ?? 0), 0) / forecasts.length
-    : 0;
-
-  const minBalance = forecasts.length > 0
-    ? Math.min(...forecasts.map(f => f.predicted_balance ?? 0))
-    : 0;
-
-  const maxBalance = forecasts.length > 0
-    ? Math.max(...forecasts.map(f => f.predicted_balance ?? 0))
-    : 0;
-
-  const avgConfidence = forecasts.length > 0
-    ? forecasts.reduce((sum, f) => sum + (f.confidence ?? 0), 0) / forecasts.length
-    : 0;
-
-  const scenarios = [
-    { value: 'optimistic', label: '😊 Optimistic (Higher Income)' },
-    { value: 'balanced', label: '⚖️ Balanced (Normal)' },
-    { value: 'pessimistic', label: '😟 Pessimistic (Lower Income)' },
-  ];
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-gray-50">
-        <Navigation />
-        <div className="flex items-center justify-center h-[calc(100vh-4rem)]">
-          <div className="text-center">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
-            <p className="text-gray-600">Loading forecast...</p>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="min-h-screen bg-gray-50">
-      <Navigation />
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="mb-8">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h1 className="text-3xl font-bold text-gray-900">Cash Flow Forecast</h1>
-              <p className="text-gray-600 mt-2">Predict your future financial position</p>
+  return <div className="min-h-dvh pb-20 lg:pb-0 lg:pl-52"><Navigation />
+    <main className="mx-auto max-w-[1320px] space-y-4 px-4 py-6 sm:px-7">
+      <header><h1 className="page-title">Proyeksi</h1><p className="mt-1 text-muted">Perkirakan perubahan saldo berdasarkan riwayat arus kas.</p></header>
+      <section className="panel grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end" aria-label="Pengaturan proyeksi">
+        <Select label="Horizon baru" value={days} onChange={e => setDays(e.target.value)} options={horizons} />
+        <Select label="Skenario tampilan" value={scenario} onChange={e => setScenario(e.target.value as Scenario)} options={scenarios} disabled={!forecast?.details?.scenarios} />
+        <Button isLoading={generating} onClick={generate}>Buat proyeksi</Button>
+      </section>
+      {error && <p className="error-message" role="alert">{error} <button className="underline" onClick={load}>Muat ulang</button></p>}
+      {!items ? !error && <p className="panel" role="status">Memuat proyeksi…</p> : !chartData.length
+        ? <p className="panel text-muted">Belum ada proyeksi. Pilih horizon, lalu buat proyeksi.</p> : <>
+          <section className="panel space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="section-title">Perkiraan saldo · {chartData.length} hari</h2>
+              {items.length > 1 && <div className="min-w-0"><Select label="Riwayat proyeksi" value={forecast?.id || ''} onChange={e => setSelected(e.target.value)}
+                options={items.map(item => ({ value: item.id, label: (item.created_at ? new Date(item.created_at).toLocaleString('id-ID') : item.forecast_date || 'Simpanan') + (item.horizon_days ? ' · ' + item.horizon_days + ' hari' : '') }))} /></div>}
             </div>
-            <Button 
-              onClick={generateForecast} 
-              variant="primary"
-              isLoading={generating}
-              disabled={generating}
-            >
-              📈 Generate Forecast
-            </Button>
-          </div>
-
-          {/* Scenario Selector */}
-          <div className="flex items-center space-x-4">
-            <label className="text-sm font-medium text-gray-700">Scenario:</label>
-            <Select
-              value={scenario}
-              onChange={(e) => setScenario(e.target.value)}
-              options={scenarios}
-            />
-          </div>
-        </div>
-
-        {/* Summary Cards */}
-        {forecasts.length > 0 && (
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
-            <Card>
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm text-gray-600 mb-1">Avg Balance (90d)</p>
-                  <p className={`text-2xl font-bold ${avgBalance >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                    ${avgBalance.toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                  </p>
-                </div>
-                <div className="text-4xl">💰</div>
-              </div>
-            </Card>
-
-            <Card>
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm text-gray-600 mb-1">Min Balance</p>
-                  <p className={`text-2xl font-bold ${minBalance >= 0 ? 'text-blue-600' : 'text-red-600'}`}>
-                    ${minBalance.toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                  </p>
-                </div>
-                <div className="text-4xl">📉</div>
-              </div>
-            </Card>
-
-            <Card>
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm text-gray-600 mb-1">Max Balance</p>
-                  <p className="text-2xl font-bold text-green-600">
-                    ${maxBalance.toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                  </p>
-                </div>
-                <div className="text-4xl">📈</div>
-              </div>
-            </Card>
-
-            <Card>
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm text-gray-600 mb-1">Avg Confidence</p>
-                  <p className="text-2xl font-bold text-purple-600">
-                    {(avgConfidence * 100).toFixed(0)}%
-                  </p>
-                </div>
-                <div className="text-4xl">🎯</div>
-              </div>
-            </Card>
-          </div>
-        )}
-
-        {/* Charts */}
-        {forecasts.length === 0 ? (
-          <Card>
-            <div className="text-center py-12 text-gray-500">
-              <div className="text-6xl mb-4">📊</div>
-              <p className="text-lg mb-2">No forecast data yet</p>
-              <p className="text-sm mb-6">Generate a forecast to see your predicted cash flow for the next 90 days</p>
-              <Button onClick={generateForecast} variant="primary" isLoading={generating}>
-                📈 Generate 90-Day Forecast
-              </Button>
+            <p className="text-sm text-muted">{!cash ? 'Mata uang proyeksi lama tidak tercatat.' : forecast?.details?.rate_status === 'fallback' ? 'Konversi memakai perkiraan kurs.' : 'Perkiraan berdasarkan transaksi historis.'}</p>
+            <div className="h-56 min-w-0" role="img" aria-label={`Perkiraan saldo akhir ${projected == null ? 'tidak tersedia' : format(projected)}`}>
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={chartData}>
+                  <CartesianGrid stroke="var(--line)" vertical={false} />
+                  <XAxis dataKey="date" minTickGap={35} tick={{ fill: 'var(--muted)', fontSize: 11 }} />
+                  <YAxis width={62} tick={{ fill: 'var(--muted)', fontSize: 11 }} tickFormatter={v => new Intl.NumberFormat('id-ID', { notation: 'compact' }).format(v)} />
+                  <Tooltip contentStyle={{ background: 'var(--surface)', borderColor: 'var(--line)' }} formatter={(v: number) => format(v)} />
+                  <Line dataKey="balance" name="Perkiraan" stroke="var(--accent)" strokeWidth={2} strokeDasharray="5 3" dot={chartData.length === 1} isAnimationActive={false} />
+                </LineChart>
+              </ResponsiveContainer>
             </div>
-          </Card>
-        ) : (
-          <>
-            {/* Balance Forecast Chart */}
-            <Card className="mb-8">
-              <CardHeader>
-                <div className="flex items-center justify-between">
-                  <CardTitle>Predicted Balance (Next 90 Days)</CardTitle>
-                  <Badge variant="info">{forecasts.length} data points</Badge>
-                </div>
-              </CardHeader>
-              <LineChartComponent 
-                data={chartData}
-                dataKey="balance"
-                title=""
-                color="#3b82f6"
-                height={350}
-              />
-            </Card>
-
-            {/* Confidence Chart */}
-            <Card className="mb-8">
-              <CardHeader>
-                <CardTitle>Forecast Confidence</CardTitle>
-              </CardHeader>
-              <AreaChartComponent 
-                data={chartData}
-                dataKey="confidence"
-                title=""
-                color="#10b981"
-                height={300}
-              />
-            </Card>
-
-            {/* Risk Analysis */}
-            <Card className="mb-8">
-              <CardHeader>
-                <CardTitle>Risk Analysis</CardTitle>
-              </CardHeader>
-              <div className="space-y-4">
-                {minBalance < 0 && (
-                  <div className="p-4 bg-red-50 border border-red-200 rounded-lg">
-                    <div className="flex items-start space-x-3">
-                      <span className="text-2xl">⚠️</span>
-                      <div>
-                        <h4 className="font-semibold text-red-800 mb-1">Negative Balance Risk</h4>
-                        <p className="text-sm text-red-700">
-                          Your forecast predicts a minimum balance of ${minBalance.toFixed(2)}. 
-                          Consider reducing expenses or increasing income to avoid overdraft.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {minBalance >= 0 && minBalance < 1000 && (
-                  <div className="p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
-                    <div className="flex items-start space-x-3">
-                      <span className="text-2xl">⚡</span>
-                      <div>
-                        <h4 className="font-semibold text-yellow-800 mb-1">Low Balance Warning</h4>
-                        <p className="text-sm text-yellow-700">
-                          Your balance may drop to ${minBalance.toFixed(2)}. 
-                          Consider building a larger emergency fund.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {minBalance >= 1000 && (
-                  <div className="p-4 bg-green-50 border border-green-200 rounded-lg">
-                    <div className="flex items-start space-x-3">
-                      <span className="text-2xl">✅</span>
-                      <div>
-                        <h4 className="font-semibold text-green-800 mb-1">Healthy Cash Flow</h4>
-                        <p className="text-sm text-green-700">
-                          Your forecast looks good! Maintain your current spending habits.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {avgConfidence < 0.6 && (
-                  <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg">
-                    <div className="flex items-start space-x-3">
-                      <span className="text-2xl">ℹ️</span>
-                      <div>
-                        <h4 className="font-semibold text-blue-800 mb-1">Low Confidence</h4>
-                        <p className="text-sm text-blue-700">
-                          Forecast confidence is {(avgConfidence * 100).toFixed(0)}%. 
-                          Add more transaction history for better predictions.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </Card>
-
-            {/* Forecast Table */}
-            <Card>
-              <CardHeader>
-                <CardTitle>Detailed Forecast</CardTitle>
-              </CardHeader>
-              <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-gray-200">
-                  <thead className="bg-gray-50">
-                    <tr>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Date</th>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Predicted Balance</th>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Confidence</th>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Scenario</th>
-                    </tr>
-                  </thead>
-                  <tbody className="bg-white divide-y divide-gray-200">
-                    {forecasts.slice(0, 10).map((forecast) => (
-                      <tr key={forecast.id} className="hover:bg-gray-50">
-                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                          {new Date(forecast.forecast_date).toLocaleDateString()}
-                        </td>
-                        <td className="px-6 py-4 whitespace-nowrap">
-                          <span className={`text-sm font-semibold ${
-                            (forecast.predicted_balance ?? 0) >= 0 ? 'text-green-600' : 'text-red-600'
-                          }`}>
-                            ${(forecast.predicted_balance ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                          </span>
-                        </td>
-                        <td className="px-6 py-4 whitespace-nowrap">
-                          <Badge variant={
-                            (forecast.confidence ?? 0) >= 0.8 ? 'success' :
-                            (forecast.confidence ?? 0) >= 0.6 ? 'warning' :
-                            'danger'
-                          }>
-                            {((forecast.confidence ?? 0) * 100).toFixed(0)}%
-                          </Badge>
-                        </td>
-                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600 capitalize">
-                          {forecast.scenario || 'realistic'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              {forecasts.length > 10 && (
-                <div className="p-4 text-center text-sm text-gray-600">
-                  Showing 10 of {forecasts.length} forecasts
-                </div>
-              )}
-            </Card>
-          </>
-        )}
-
-        {/* Info Card */}
-        <Card className="mt-8 bg-purple-50 border-purple-200">
-          <div className="flex items-start space-x-4">
-            <div className="text-4xl">📊</div>
-            <div>
-              <h3 className="text-lg font-semibold text-gray-900 mb-2">About Forecasting</h3>
-              <div className="text-sm text-gray-700 space-y-2">
-                <p>
-                  Our forecasting engine analyzes your historical transactions from the last 90 days to predict future cash flow.
-                </p>
-                <p>
-                  <strong>Scenarios:</strong>
-                </p>
-                <ul className="list-disc list-inside space-y-1 ml-2">
-                  <li><strong>Optimistic:</strong> Assumes income increases and expenses decrease</li>
-                  <li><strong>Balanced:</strong> Uses historical averages (recommended)</li>
-                  <li><strong>Pessimistic:</strong> Assumes income decreases and expenses increase</li>
-                </ul>
-                <p className="text-xs text-gray-600 mt-3">
-                  💡 Tip: More transaction history = More accurate forecasts
-                </p>
-              </div>
-            </div>
-          </div>
-        </Card>
-      </div>
-    </div>
-  );
+            <dl className="grid gap-2 border-t border-line pt-3 sm:grid-cols-2">
+              <div><dt className="text-sm text-muted">Saldo akhir</dt><dd className="font-serif text-2xl font-bold tabular-nums">{format(projected!)}</dd></div>
+              <div><dt className="text-sm text-muted">Saldo terendah</dt><dd className="font-serif text-2xl font-bold tabular-nums">{format(minimum!)}</dd></div>
+            </dl>
+            {minimum != null && minimum < 0 && <p className="error-message">Saldo diperkirakan turun di bawah nol.</p>}
+          </section>
+          <section className="panel">
+            <h2 className="section-title mb-3">Rincian harian</h2>
+            <table className="w-full text-sm">
+              <thead><tr className="text-muted"><th scope="col" className="pb-2 text-left">Tanggal</th><th scope="col" className="pb-2 text-right">Perkiraan saldo</th></tr></thead>
+              <tbody className="divide-y divide-line border-t border-line">
+                {chartData.slice(0, 7).map(point => <tr key={point.date}>
+                  <td className="py-2">{point.date}</td><td className="py-2 text-right tabular-nums">{format(point.balance)}</td>
+                </tr>)}
+              </tbody>
+            </table>
+            {chartData.length > 7 && <details className="mt-2">
+              <summary className="cursor-pointer py-3 text-sm text-accent">Lihat {chartData.length - 7} tanggal berikutnya</summary>
+              <dl className="divide-y divide-line">{chartData.slice(7).map(point => <div key={point.date} className="flex justify-between gap-3 py-2 text-sm"><dt>{point.date}</dt><dd className="tabular-nums">{format(point.balance)}</dd></div>)}</dl>
+            </details>}
+          </section>
+        </>}
+    </main>
+  </div>;
 }

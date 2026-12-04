@@ -2,15 +2,17 @@
 
 import { useEffect, useState } from 'react';
 import { createBrowserClient } from '@/lib/db';
-import { Navigation } from '@/components/Navigation';
+import { compareStrategies } from '@/lib/finance/debts';
+import type { Debt as DebtModel } from '@/lib/models/debt';
+import { Navigation, PlanTabs } from '@/components/Navigation';
 import { Card, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { Input, Select } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
-import { getExchangeRates, convertCurrency, formatCurrency, SUPPORTED_CURRENCIES } from '@/lib/utils/currency';
+import { getExchangeRates, convertCurrency, ledgerMoney, SUPPORTED_CURRENCIES } from '@/lib/utils/currency';
 
-interface Debt {
+interface Debt extends DebtModel {
   id: string;
   name: string;
   type: string;
@@ -21,11 +23,11 @@ interface Debt {
   interest_rate: number;
   minimum_payment: number;
   due_day?: number;
-  status: string;
 }
 
 export default function DebtsPage() {
   const [debts, setDebts] = useState<Debt[]>([]);
+  const [loadError, setLoadError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
@@ -68,14 +70,15 @@ export default function DebtsPage() {
   }
 
   async function fetchDebts() {
+    setLoadError(false);
     try {
-      const res = await fetch('/api/debts');
+      const res = await fetch('/api/debts?include_closed=true');
       if (res.ok) {
         const data = await res.json();
         setDebts(data.debts || []);
-      }
+      } else setLoadError(true);
     } catch (error) {
-      console.error('Error fetching debts:', error);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -129,12 +132,12 @@ export default function DebtsPage() {
     const paymentValue = parseFloat(formData.minimum_payment);
     
     if (isNaN(principalValue) || principalValue <= 0) {
-      alert('Please enter a valid principal amount');
+      alert('Masukkan pokok awal yang valid.');
       return;
     }
     
     if (isNaN(balanceValue) || balanceValue < 0) {
-      alert('Please enter a valid current balance');
+      alert('Masukkan saldo yang valid.');
       return;
     }
 
@@ -170,7 +173,7 @@ export default function DebtsPage() {
           setIsModalOpen(false);
         } else {
           const errorData = await res.json();
-          alert(`Failed to update debt: ${errorData.error || 'Unknown error'}`);
+          alert(`Utang belum bisa diubah.: ${errorData.error || 'Terjadi kesalahan'}`);
         }
       } else {
         const res = await fetch('/api/debts', {
@@ -184,12 +187,12 @@ export default function DebtsPage() {
           setIsModalOpen(false);
         } else {
           const errorData = await res.json();
-          alert(`Failed to create debt: ${errorData.error || 'Unknown error'}`);
+          alert(`Utang belum bisa ditambahkan.: ${errorData.error || 'Terjadi kesalahan'}`);
         }
       }
     } catch (error) {
       console.error('Error saving debt:', error);
-      alert('An unexpected error occurred');
+      alert('Terjadi kesalahan. Coba lagi.');
     }
   }
 
@@ -220,7 +223,7 @@ export default function DebtsPage() {
   }
 
   async function handleDelete(id: string) {
-    if (!confirm('Are you sure you want to delete this debt?')) return;
+    if (!confirm('Hapus utang ini?')) return;
     
     try {
       const res = await fetch(`/api/debts/${id}`, {
@@ -236,16 +239,30 @@ export default function DebtsPage() {
   }
 
   const debtTypes = [
-    { value: 'credit_card', label: 'Credit Card' },
-    { value: 'personal_loan', label: 'Personal Loan' },
-    { value: 'student_loan', label: 'Student Loan' },
-    { value: 'mortgage', label: 'Mortgage' },
-    { value: 'auto_loan', label: 'Auto Loan' },
-    { value: 'medical', label: 'Medical' },
-    { value: 'other', label: 'Other' },
+    { value: 'credit_card', label: 'Kartu kredit' },
+    { value: 'personal_loan', label: 'Pinjaman pribadi' },
+    { value: 'student_loan', label: 'Pinjaman pendidikan' },
+    { value: 'mortgage', label: 'KPR' },
+    { value: 'auto_loan', label: 'Kredit kendaraan' },
+    { value: 'medical', label: 'Biaya kesehatan' },
+    { value: 'other', label: 'Lainnya' },
   ];
 
   const activeDebts = debts.filter(d => d.status === 'active');
+  const today = new Date();
+  const schedule = activeDebts.flatMap(debt => {
+    if (!debt.due_day) return [];
+    const dueDay = debt.due_day;
+    const deadline = (offset: number) => {
+      const monthStart = new Date(today.getFullYear(), today.getMonth() + offset, 1);
+      const lastDay = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate();
+      return new Date(monthStart.getFullYear(), monthStart.getMonth(), Math.min(dueDay, lastDay));
+    };
+    const dayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    const due = deadline(0) < dayStart ? deadline(1) : deadline(0);
+    const daysLeft = Math.round((due.getTime() - dayStart.getTime()) / 86400000);
+    return [{ debt, due, daysLeft, minimum: Math.min(debt.current_balance, debt.minimum_payment) }];
+  }).sort((a, b) => a.due.getTime() - b.due.getTime());
   const paidOffDebts = debts.filter(d => d.status === 'paid_off');
   
   const totalDebt = activeDebts.reduce(
@@ -260,12 +277,12 @@ export default function DebtsPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gray-50">
+      <div className="min-h-dvh bg-paper pb-20 lg:pb-0 lg:pl-52">
         <Navigation />
         <div className="flex items-center justify-center h-[calc(100vh-4rem)]">
           <div className="text-center">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
-            <p className="text-gray-600">Loading debts...</p>
+            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent mx-auto mb-4"></div>
+            <p className="text-muted">Memuat utang…</p>
           </div>
         </div>
       </div>
@@ -273,22 +290,24 @@ export default function DebtsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-dvh bg-paper pb-20 lg:pb-0 lg:pl-52">
       <Navigation />
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="mb-8 flex items-center justify-between">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        {loadError && <p role="alert" className="error-message mb-4">Data utang belum bisa dimuat. <button className="underline" onClick={fetchDebts}>Coba lagi</button></p>}
+        <PlanTabs />
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-3xl font-bold text-gray-900">Debts</h1>
-            <p className="text-gray-600 mt-2">Manage and track your debts</p>
+            <h1 className="page-title">Utang</h1>
+            <p className="text-muted mt-1">Lihat saldo terutang dan catat pembayaran.</p>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-2">
             <Select
               value={displayCurrency}
               onChange={(e) => setDisplayCurrency(e.target.value)}
               options={SUPPORTED_CURRENCIES.map(c => ({ value: c.code, label: `${c.symbol} ${c.code}` }))}
             />
             <Button onClick={() => openModal()} variant="primary">
-              + Add Debt
+              + Tambah utang
             </Button>
           </div>
         </div>
@@ -298,54 +317,85 @@ export default function DebtsPage() {
           <Card>
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-600 mb-1">Total Debt</p>
-                <p className="text-2xl font-bold text-red-600">
-                  {formatCurrency(totalDebt, displayCurrency)}
+                <p className="text-sm text-muted mb-1">Total utang</p>
+                <p className="text-2xl font-serif font-bold tabular-nums text-danger">
+                  {ledgerMoney(totalDebt, displayCurrency)}
                 </p>
               </div>
-              <div className="text-4xl">💳</div>
+
             </div>
           </Card>
 
           <Card>
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-600 mb-1">Active Debts</p>
-                <p className="text-2xl font-bold text-orange-600">{activeDebts.length}</p>
+                <p className="text-sm text-muted mb-1">Utang aktif</p>
+                <p className="text-2xl font-serif font-bold tabular-nums text-orange-600">{activeDebts.length}</p>
               </div>
-              <div className="text-4xl">📋</div>
+
             </div>
           </Card>
 
           <Card>
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-600 mb-1">Avg Interest</p>
-                <p className="text-2xl font-bold text-purple-600">{avgInterestRate.toFixed(2)}%</p>
+                <p className="text-sm text-muted mb-1">Rata-rata bunga</p>
+                <p className="text-2xl font-serif font-bold tabular-nums text-accent">{avgInterestRate.toFixed(2)}%</p>
               </div>
-              <div className="text-4xl">📊</div>
+
             </div>
           </Card>
 
           <Card>
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-600 mb-1">Paid Off</p>
-                <p className="text-2xl font-bold text-green-600">{paidOffDebts.length}</p>
+                <p className="text-sm text-muted mb-1">Lunas</p>
+                <p className="text-2xl font-serif font-bold tabular-nums text-accent">{paidOffDebts.length}</p>
               </div>
-              <div className="text-4xl">✅</div>
+
             </div>
           </Card>
         </div>
 
         {/* Active Debts */}
         <div className="mb-8">
-          <h2 className="text-2xl font-bold text-gray-900 mb-4">Active Debts</h2>
+        {!!schedule.length && !loadError && <section className="panel mb-6">
+          <h2 className="section-title mb-2">Jadwal cicilan</h2>
+          <ul className="divide-y divide-line">
+            {schedule.map(({ debt, due, daysLeft, minimum }) => <li key={debt.id}
+              className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center">
+              <span className="break-words font-medium">{debt.name}</span>
+              <span className="text-sm text-muted">{due.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}
+                {' · '}{daysLeft ? daysLeft + ' hari lagi' : 'Hari ini'}</span>
+              <div className="text-right tabular-nums">
+                <p className="font-semibold">{ledgerMoney(minimum, debt.currency || 'USD')}</p>
+                <p className="text-xs text-muted">Siapkan {ledgerMoney(Math.ceil(minimum / Math.max(daysLeft, 1)), debt.currency || 'USD')}/hari</p>
+              </div>
+            </li>)}
+          </ul>
+        </section>}
+        {!loadError && activeDebts.length > 1 && <section className="panel mb-6">
+          <h2 className="section-title mb-2">Strategi pelunasan</h2>
+          {new Set(activeDebts.map(debt => debt.currency || 'USD')).size !== 1
+            ? <p className="text-sm text-muted">Perbandingan tersedia untuk utang dengan satu mata uang.</p>
+            : (() => {
+                const result = compareStrategies(activeDebts, 0);
+                return <dl className="grid gap-3 sm:grid-cols-2">
+                  {[{ label: 'Saldo terkecil dulu', result: result.snowball }, { label: 'Bunga tertinggi dulu', result: result.avalanche }].map(plan => <div key={plan.label}>
+                    <dt className="font-medium">{plan.label}</dt>
+                    <dd className="text-sm text-muted">{plan.result.schedule.at(-1)?.debts.some(debt => debt.balance > 0)
+                      ? 'Cicilan belum cukup untuk melunasi seluruh utang.'
+                      : plan.result.months_to_payoff + ' bulan · Bunga ' + ledgerMoney(plan.result.total_interest_paid, activeDebts[0].currency || 'USD')}</dd>
+                  </div>)}
+                </dl>;
+              })()}
+        </section>}
+          <h2 className="text-2xl font-serif font-bold tabular-nums text-muted mb-4">Utang aktif</h2>
           {activeDebts.length === 0 ? (
             <Card>
-              <div className="text-center py-12 text-gray-500">
-                <p className="mb-4">🎉 No active debts!</p>
-                <p className="text-sm">You&apos;re debt-free or haven&apos;t added any debts yet.</p>
+              <div className="text-center py-12 text-muted">
+                <p className="mb-4">Tidak ada utang aktif</p>
+                <p className="text-sm">Utang aktif akan muncul di sini.</p>
               </div>
             </Card>
           ) : (
@@ -367,53 +417,53 @@ export default function DebtsPage() {
                     <div className="mb-4">
                       <div className="flex items-start justify-between mb-2">
                         <div>
-                          <h3 className="text-lg font-semibold text-gray-900">{debt.name}</h3>
+                          <h3 className="text-lg font-semibold text-ink">{debt.name}</h3>
                           <Badge variant="danger" size="sm" className="mt-1">{(debt.type || 'debt').replace('_', ' ')}</Badge>
                         </div>
-                        <Badge variant="warning">{debt.interest_rate}% APR</Badge>
+                        <Badge variant="warning">{debt.interest_rate}% per tahun</Badge>
                       </div>
                       {debt.description && (
-                        <p className="text-sm text-gray-600">{debt.description}</p>
+                        <p className="text-sm text-muted">{debt.description}</p>
                       )}
                     </div>
 
                     <div className="mb-4 space-y-3">
                       <div>
-                        <p className="text-sm text-gray-600 mb-1">Current Balance</p>
-                        <p className="text-2xl font-bold text-red-600">
-                          {formatCurrency(convertedBalance, displayCurrency)}
+                        <p className="text-sm text-muted mb-1">Saldo saat ini</p>
+                        <p className="text-2xl font-serif font-bold tabular-nums text-danger">
+                          {ledgerMoney(convertedBalance, displayCurrency)}
                         </p>
                       </div>
 
                       <div className="flex justify-between text-sm">
-                        <span className="text-gray-600">Original Amount</span>
-                        <span className="font-semibold">{formatCurrency(convertedPrincipal, displayCurrency)}</span>
+                        <span className="text-muted">Pokok awal</span>
+                        <span className="font-semibold">{ledgerMoney(convertedPrincipal, displayCurrency)}</span>
                       </div>
 
-                      <div className="w-full bg-gray-200 rounded-full h-2">
+                      <div className="w-full bg-line rounded-full h-2">
                         <div 
-                          className="h-2 rounded-full bg-green-600 transition-all"
+                          className="h-2 rounded-full bg-pine transition-all"
                           style={{ width: `${Math.max(percentage, 0)}%` }}
                         />
                       </div>
-                      <p className="text-xs text-gray-600">
-                        {percentage.toFixed(0)}% paid off
+                      <p className="text-xs text-muted">
+                        {percentage.toFixed(0)}% terbayar
                       </p>
 
-                      <div className="pt-2 border-t border-gray-200">
+                      <div className="pt-2 border-t border-line">
                         <div className="flex justify-between text-sm mb-1">
-                          <span className="text-gray-600">Minimum Payment</span>
-                          <span className="font-semibold">{formatCurrency(convertedMinPayment, displayCurrency)}</span>
+                          <span className="text-muted">Pembayaran minimum</span>
+                          <span className="font-semibold">{ledgerMoney(convertedMinPayment, displayCurrency)}</span>
                         </div>
                         {debt.due_day && (
                           <div className="flex justify-between text-sm">
-                            <span className="text-gray-600">Next Due</span>
+                            <span className="text-muted">Jatuh tempo</span>
                             <span className="font-semibold">Setiap tgl {debt.due_day}</span>
                           </div>
                         )}
                         {monthsToPayOff > 0 && (
-                          <p className="text-xs text-gray-600 mt-2">
-                            ~{monthsToPayOff} months to pay off at minimum
+                          <p className="text-xs text-muted mt-1">
+                            ~{monthsToPayOff} bulan dengan cicilan minimum
                           </p>
                         )}
                       </div>
@@ -425,14 +475,14 @@ export default function DebtsPage() {
                         variant="success"
                         size="sm"
                       >
-                        Make Payment
+                        Catat pembayaran
                       </Button>
                       <Button
                         onClick={() => openModal(debt)}
                         variant="outline"
                         size="sm"
                       >
-                        Edit
+                        Ubah
                       </Button>
                     </div>
                     <Button
@@ -441,7 +491,7 @@ export default function DebtsPage() {
                       size="sm"
                       className="w-full mt-2"
                     >
-                      Delete
+                      Hapus
                     </Button>
                   </Card>
                 );
@@ -453,7 +503,7 @@ export default function DebtsPage() {
         {/* Paid Off Debts */}
         {paidOffDebts.length > 0 && (
           <div>
-            <h2 className="text-2xl font-bold text-gray-900 mb-4">Paid Off Debts</h2>
+            <h2 className="text-2xl font-serif font-bold tabular-nums text-muted mb-4">Utang lunas</h2>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {paidOffDebts.map((debt) => {
                 const convertedPrincipal = convertCurrency(debt.principal ?? 0, debt.currency || 'USD', displayCurrency, exchangeRates);
@@ -461,12 +511,12 @@ export default function DebtsPage() {
                   <Card key={debt.id} className="opacity-75">
                     <div className="flex items-center justify-between mb-4">
                       <div>
-                        <h3 className="text-lg font-semibold text-gray-900">{debt.name}</h3>
-                        <Badge variant="success" size="sm" className="mt-1">Paid Off</Badge>
+                        <h3 className="text-lg font-semibold text-ink">{debt.name}</h3>
+                        <Badge variant="success" size="sm" className="mt-1">Lunas</Badge>
                       </div>
                     </div>
-                    <p className="text-gray-600 mb-4">
-                      Original Amount: {formatCurrency(convertedPrincipal, displayCurrency)}
+                    <p className="text-muted mb-4">
+                      Pokok awal: {ledgerMoney(convertedPrincipal, displayCurrency)}
                     </p>
                     <Button
                       onClick={() => handleDelete(debt.id)}
@@ -474,7 +524,7 @@ export default function DebtsPage() {
                       size="sm"
                       className="w-full"
                     >
-                      Delete
+                      Hapus
                     </Button>
                   </Card>
                 );
@@ -488,19 +538,19 @@ export default function DebtsPage() {
       <Modal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        title={editingDebt ? 'Edit Debt' : 'Add New Debt'}
+        title={editingDebt ? 'Ubah utang' : 'Tambah utang'}
       >
         <form onSubmit={handleSubmit} className="space-y-4">
           <Input
-            label="Debt Name"
+            label="Nama utang"
             value={formData.name}
             onChange={(e) => setFormData({ ...formData, name: e.target.value })}
             required
-            placeholder="e.g., Chase Credit Card"
+            placeholder="Misalnya, kartu kredit bank"
           />
 
           <Select
-            label="Debt Type"
+            label="Jenis utang"
             value={formData.type}
             onChange={(e) => setFormData({ ...formData, type: e.target.value })}
             options={debtTypes}
@@ -508,7 +558,7 @@ export default function DebtsPage() {
           />
 
           <Select
-            label="Currency"
+            label="Mata uang"
             value={formData.currency}
             onChange={(e) => setFormData({ ...formData, currency: e.target.value })}
             options={SUPPORTED_CURRENCIES.map(c => ({ value: c.code, label: `${c.symbol} ${c.code}` }))}
@@ -516,7 +566,7 @@ export default function DebtsPage() {
           />
 
           <Input
-            label="Original Principal Amount"
+            label="Pokok awal"
             type="number"
             step="0.01"
             value={formData.principal_amount}
@@ -526,7 +576,7 @@ export default function DebtsPage() {
           />
 
           <Input
-            label="Current Balance"
+            label="Saldo saat ini"
             type="number"
             step="0.01"
             value={formData.current_balance}
@@ -536,7 +586,7 @@ export default function DebtsPage() {
           />
 
           <Input
-            label="Interest Rate (%)"
+            label="Suku bunga (%)"
             type="number"
             step="0.01"
             value={formData.interest_rate}
@@ -546,7 +596,7 @@ export default function DebtsPage() {
           />
 
           <Input
-            label="Minimum Payment"
+            label="Pembayaran minimum"
             type="number"
             step="0.01"
             value={formData.minimum_payment}
@@ -556,38 +606,38 @@ export default function DebtsPage() {
           />
 
           <Input
-            label="Due Day of Month (1-31, optional)"
+            label="Tanggal jatuh tempo (1–31, opsional)"
             type="number"
             min={1}
             max={31}
             value={formData.due_day}
             onChange={(e) => setFormData({ ...formData, due_day: e.target.value })}
-            placeholder="e.g., 27"
+            placeholder="Misalnya, 27"
           />
 
           <Input
-            label="Creditor (Optional)"
+            label="Kreditur (opsional)"
             value={formData.creditor}
             onChange={(e) => setFormData({ ...formData, creditor: e.target.value })}
-            placeholder="e.g., Chase Bank"
+            placeholder="Misalnya, Bank Mandiri"
           />
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Notes (Optional)
+            <label className="block text-sm font-medium text-muted mb-1">
+              Catatan (opsional)
             </label>
             <textarea
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full px-3 py-2 border border-field rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
               rows={3}
               value={formData.notes}
               onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-              placeholder="Additional notes..."
+              placeholder="Tulis catatan…"
             />
           </div>
 
           <div className="flex space-x-3 pt-4">
             <Button type="submit" variant="primary" className="flex-1">
-              {editingDebt ? 'Update Debt' : 'Add Debt'}
+              {editingDebt ? 'Simpan utang' : 'Tambah utang'}
             </Button>
             <Button
               type="button"
@@ -595,7 +645,7 @@ export default function DebtsPage() {
               className="flex-1"
               onClick={() => setIsModalOpen(false)}
             >
-              Cancel
+              Batal
             </Button>
           </div>
         </form>
@@ -605,20 +655,20 @@ export default function DebtsPage() {
       <Modal
         isOpen={isPaymentModalOpen}
         onClose={() => setIsPaymentModalOpen(false)}
-        title={`Make Payment: ${selectedDebt?.name}`}
+        title={`Catat pembayaran untuk ${selectedDebt?.name}`}
         size="sm"
       >
         <form onSubmit={handlePayment} className="space-y-4">
-          <div className="bg-red-50 p-4 rounded-lg mb-4">
-            <p className="text-sm text-gray-600 mb-1">Current Balance</p>
-            <p className="text-2xl font-bold text-red-600">
-              {formatCurrency(
+          <div className="bg-danger-surface p-4 rounded-lg mb-4">
+            <p className="text-sm text-muted mb-1">Saldo saat ini</p>
+            <p className="text-2xl font-serif font-bold tabular-nums text-danger">
+              {ledgerMoney(
                 convertCurrency(selectedDebt?.current_balance ?? 0, selectedDebt?.currency || 'USD', displayCurrency, exchangeRates),
                 displayCurrency
               )}
             </p>
-            <p className="text-xs text-gray-600 mt-2">
-              Minimum Payment: {formatCurrency(
+            <p className="text-xs text-muted mt-1">
+              Pembayaran minimum: {ledgerMoney(
                 convertCurrency(selectedDebt?.minimum_payment ?? 0, selectedDebt?.currency || 'USD', displayCurrency, exchangeRates),
                 displayCurrency
               )}
@@ -626,7 +676,7 @@ export default function DebtsPage() {
           </div>
 
           <Input
-            label="Payment Amount"
+            label="Jumlah pembayaran"
             type="number"
             step="0.01"
             value={paymentAmount}
@@ -638,7 +688,7 @@ export default function DebtsPage() {
 
           <div className="flex space-x-3 pt-4">
             <Button type="submit" variant="success" className="flex-1">
-              Record Payment
+              Simpan pembayaran
             </Button>
             <Button
               type="button"
@@ -646,7 +696,7 @@ export default function DebtsPage() {
               className="flex-1"
               onClick={() => setIsPaymentModalOpen(false)}
             >
-              Cancel
+              Batal
             </Button>
           </div>
         </form>

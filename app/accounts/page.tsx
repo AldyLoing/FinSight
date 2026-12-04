@@ -8,8 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { Input, Select } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/Table';
-import { getExchangeRates, convertCurrency, formatCurrency, SUPPORTED_CURRENCIES } from '@/lib/utils/currency';
+import { getExchangeRates, convertCurrency, convertKnownRate, ledgerMoney, SUPPORTED_CURRENCIES } from '@/lib/utils/currency';
 
 interface Account {
   id: string;
@@ -19,11 +18,13 @@ interface Account {
   currency: string;
   institution?: string;
   notes?: string;
+  hidden?: boolean;
   created_at: string;
 }
 
 export default function AccountsPage() {
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [loadError, setLoadError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<Account | null>(null);
@@ -35,6 +36,7 @@ export default function AccountsPage() {
     balance: '',
     currency: 'IDR',
     institution: '',
+    hidden: false,
     notes: '',
   });
 
@@ -42,6 +44,7 @@ export default function AccountsPage() {
     checkAuth();
     fetchAccounts();
     loadExchangeRates();
+    if (new URLSearchParams(window.location.search).get('new') === '1') setIsModalOpen(true);
   }, []);
 
   async function loadExchangeRates() {
@@ -58,14 +61,15 @@ export default function AccountsPage() {
   }
 
   async function fetchAccounts() {
+    setLoadError(false);
     try {
       const res = await fetch('/api/accounts');
       if (res.ok) {
         const data = await res.json();
         setAccounts(data.accounts || []);
-      }
+      } else setLoadError(true);
     } catch (error) {
-      console.error('Error fetching accounts:', error);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -80,6 +84,7 @@ export default function AccountsPage() {
         balance: account.balance?.toString() || '0',
         currency: account.currency || 'USD',
         institution: account.institution || '',
+        hidden: account.hidden ?? false,
         notes: account.notes || '',
       });
     } else {
@@ -90,7 +95,8 @@ export default function AccountsPage() {
         balance: '',
         currency: 'USD',
         institution: '',
-        notes: '',
+        hidden: false,
+    notes: '',
       });
     }
     setIsModalOpen(true);
@@ -107,8 +113,8 @@ export default function AccountsPage() {
       currency: formData.currency,
       institution: formData.institution,
       notes: formData.notes,
-      initial_balance: balanceValue,
-      balance: balanceValue,
+      hidden: formData.hidden,
+      ...(!editingAccount || balanceValue !== editingAccount.balance ? { initial_balance: balanceValue, balance: balanceValue } : {}),
     };
 
     try {
@@ -125,7 +131,7 @@ export default function AccountsPage() {
           setIsModalOpen(false);
         } else {
           const error = await res.json();
-          alert(`Error: ${error.error || 'Failed to update account'}`);
+          alert(`Error: ${error.error || 'Rekening belum bisa diubah.'}`);
         }
       } else {
         // Create
@@ -140,7 +146,7 @@ export default function AccountsPage() {
           setIsModalOpen(false);
         } else {
           const error = await res.json();
-          alert(`Error: ${error.error || 'Failed to create account'}`);
+          alert(`Error: ${error.error || 'Rekening belum bisa dibuat.'}`);
         }
       }
     } catch (error) {
@@ -150,7 +156,7 @@ export default function AccountsPage() {
   }
 
   async function handleDelete(id: string) {
-    if (!confirm('Are you sure you want to delete this account?')) return;
+    if (!confirm('Hapus rekening ini?')) return;
     
     try {
       const res = await fetch(`/api/accounts/${id}`, {
@@ -188,23 +194,23 @@ export default function AccountsPage() {
     }, 0);
 
   const accountTypes = [
-    { value: 'bank', label: 'Bank Account' },
-    { value: 'cash', label: 'Cash' },
-    { value: 'credit', label: 'Credit Card' },
-    { value: 'ewallet', label: 'E-Wallet' },
-    { value: 'investment', label: 'Investment' },
-    { value: 'loan', label: 'Loan' },
-    { value: 'other', label: 'Other' },
+    { value: 'bank', label: 'Rekening bank' },
+    { value: 'cash', label: 'Tunai' },
+    { value: 'credit', label: 'Kartu kredit' },
+    { value: 'ewallet', label: 'Dompet digital' },
+    { value: 'investment', label: 'Investasi' },
+    { value: 'loan', label: 'Pinjaman' },
+    { value: 'other', label: 'Lainnya' },
   ];
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gray-50">
+      <div className="min-h-dvh bg-paper pb-20 lg:pb-0 lg:pl-52">
         <Navigation />
         <div className="flex items-center justify-center h-[calc(100vh-4rem)]">
           <div className="text-center">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
-            <p className="text-gray-600">Loading accounts...</p>
+            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent mx-auto mb-4"></div>
+            <p className="text-muted">Memuat rekening…</p>
           </div>
         </div>
       </div>
@@ -212,24 +218,25 @@ export default function AccountsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-dvh bg-paper pb-20 lg:pb-0 lg:pl-52">
       <Navigation />
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="mb-8 flex items-center justify-between">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        {loadError && <p role="alert" className="error-message mb-4">Data rekening belum bisa dimuat. <button className="underline" onClick={fetchAccounts}>Coba lagi</button></p>}
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-3xl font-bold text-gray-900">Accounts</h1>
-            <p className="text-gray-600 mt-2">Manage your financial accounts</p>
+            <h1 className="page-title">Rekening</h1>
+            <p className="text-muted mt-1">Kelola saldo dan rekening Anda.</p>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-2">
             <Select
-              label=""
+              aria-label="Mata uang tampilan"
               value={displayCurrency}
               onChange={(e) => setDisplayCurrency(e.target.value)}
               options={SUPPORTED_CURRENCIES.map(c => ({ value: c.code, label: `${c.symbol} ${c.code}` }))}
-              className="w-32"
+              className="max-w-32"
             />
             <Button onClick={() => openModal()} variant="primary">
-              + Add Account
+              + Tambah rekening
             </Button>
           </div>
         </div>
@@ -239,36 +246,36 @@ export default function AccountsPage() {
           <Card>
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-600 mb-1">Total Balance</p>
-                <p className="text-2xl font-bold text-blue-600">
-                  {formatCurrency(totalBalance, displayCurrency)}
+                <p className="text-sm text-muted mb-1">Total saldo</p>
+                <p className="text-2xl font-serif font-bold tabular-nums text-accent">
+                  {ledgerMoney(totalBalance, displayCurrency)}
                 </p>
               </div>
-              <div className="text-4xl">💰</div>
+
             </div>
           </Card>
 
           <Card>
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-600 mb-1">Total Assets</p>
-                <p className="text-2xl font-bold text-green-600">
-                  {formatCurrency(totalAssets, displayCurrency)}
+                <p className="text-sm text-muted mb-1">Total aset</p>
+                <p className="text-2xl font-serif font-bold tabular-nums text-accent">
+                  {ledgerMoney(totalAssets, displayCurrency)}
                 </p>
               </div>
-              <div className="text-4xl">📈</div>
+
             </div>
           </Card>
 
           <Card>
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-600 mb-1">Total Liabilities</p>
-                <p className="text-2xl font-bold text-red-600">
-                  {formatCurrency(totalLiabilities, displayCurrency)}
+                <p className="text-sm text-muted mb-1">Total kewajiban</p>
+                <p className="text-2xl font-serif font-bold tabular-nums text-danger">
+                  {ledgerMoney(totalLiabilities, displayCurrency)}
                 </p>
               </div>
-              <div className="text-4xl">💳</div>
+
             </div>
           </Card>
         </div>
@@ -276,79 +283,37 @@ export default function AccountsPage() {
         {/* Accounts Table */}
         <Card>
           <CardHeader>
-            <CardTitle>All Accounts</CardTitle>
+            <CardTitle>Daftar rekening</CardTitle>
           </CardHeader>
           {accounts.length === 0 ? (
-            <div className="text-center py-12 text-gray-500">
-              <p className="mb-4">📊 No accounts yet</p>
+            <div className="text-center py-12 text-muted">
+              <p className="mb-4">Belum ada rekening</p>
               <Button onClick={() => openModal()} variant="primary">
-                Add Your First Account
+                Tambah rekening pertama
               </Button>
             </div>
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Institution</TableHead>
-                  <TableHead>Balance</TableHead>
-                  <TableHead>Currency</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {accounts.map((account) => (
-                  <TableRow key={account.id}>
-                    <TableCell>
-                      <div className="font-medium text-gray-900">{account.name}</div>
-                      {account.notes && (
-                        <div className="text-sm text-gray-500 mt-1">{account.notes}</div>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={account.type === 'liability' ? 'danger' : 'success'}>
-                        {account.type}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-gray-600">
-                      {account.institution || '-'}
-                    </TableCell>
-                    <TableCell>
-                      <div className={`font-semibold ${account.balance >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                        {formatCurrency(account.balance, account.currency)}
-                      </div>
-                      {account.currency !== displayCurrency && Object.keys(exchangeRates).length > 0 && (
-                        <div className="text-xs text-gray-500 mt-1">
-                          ≈ {formatCurrency(
-                            convertCurrency(account.balance, account.currency, displayCurrency, exchangeRates),
-                            displayCurrency
-                          )}
-                        </div>
-                      )}
-                    </TableCell>
-                    <TableCell>{account.currency}</TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        onClick={() => openModal(account)}
-                        variant="outline"
-                        size="sm"
-                        className="mr-2"
-                      >
-                        Edit
-                      </Button>
-                      <Button
-                        onClick={() => handleDelete(account.id)}
-                        variant="danger"
-                        size="sm"
-                      >
-                        Delete
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+            <ul className="divide-y divide-line">
+              {accounts.map(account => (
+                <li key={account.id} className="grid gap-3 py-4 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_auto] sm:items-center">
+                  <div className="min-w-0">
+                    <p className="break-words font-semibold">{account.name}</p>
+                    <p className="text-sm text-muted">{accountTypes.find(item => item.value === account.type)?.label ?? account.type} · {account.currency}
+                      {account.institution && ' · ' + account.institution}</p>
+                    {account.hidden && <Badge>Tersembunyi</Badge>}
+                    {account.notes && <p className="break-words text-sm text-muted">{account.notes}</p>}
+                  </div>
+                  <div className="min-w-0 text-right tabular-nums">
+                    <p className="break-words font-serif text-xl font-bold">{ledgerMoney(account.balance, account.currency)}</p>
+                    {account.currency !== displayCurrency && <p className="text-xs text-muted">≈ {ledgerMoney(convertKnownRate(account.balance, account.currency, displayCurrency, exchangeRates), displayCurrency)}</p>}
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <Button variant="outline" onClick={() => openModal(account)}>Ubah</Button>
+                    <Button variant="danger" onClick={() => handleDelete(account.id)}>Hapus</Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
           )}
         </Card>
       </div>
@@ -357,19 +322,19 @@ export default function AccountsPage() {
       <Modal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        title={editingAccount ? 'Edit Account' : 'Add New Account'}
+        title={editingAccount ? 'Ubah rekening' : 'Tambah rekening'}
       >
         <form onSubmit={handleSubmit} className="space-y-4">
           <Input
-            label="Account Name"
+            label="Nama rekening"
             value={formData.name}
             onChange={(e) => setFormData({ ...formData, name: e.target.value })}
             required
-            placeholder="e.g., Chase Checking"
+            placeholder="Misalnya, Rekening harian"
           />
 
           <Select
-            label="Account Type"
+            label="Jenis rekening"
             value={formData.type}
             onChange={(e) => setFormData({ ...formData, type: e.target.value })}
             options={accountTypes}
@@ -378,7 +343,7 @@ export default function AccountsPage() {
 
           <div className="grid grid-cols-2 gap-4">
             <Input
-              label="Current Balance"
+              label="Saldo saat ini"
               type="number"
               step="0.01"
               value={formData.balance}
@@ -388,7 +353,7 @@ export default function AccountsPage() {
             />
 
             <Select
-              label="Currency"
+              label="Mata uang"
               value={formData.currency}
               onChange={(e) => setFormData({ ...formData, currency: e.target.value })}
               options={SUPPORTED_CURRENCIES.map(c => ({ 
@@ -401,16 +366,16 @@ export default function AccountsPage() {
 
           {/* Real-time conversion display */}
           {formData.balance && formData.currency && Object.keys(exchangeRates).length > 0 && (
-            <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
-              <p className="text-sm font-medium text-blue-900 mb-2">💱 Currency Conversions</p>
+            <div className="bg-sage border border-line rounded-lg p-3">
+              <p className="text-sm font-medium text-accent mb-2">Konversi mata uang</p>
               <div className="grid grid-cols-2 gap-2 text-sm">
                 {SUPPORTED_CURRENCIES
                   .filter(c => c.code !== formData.currency)
                   .slice(0, 4)
                   .map(currency => (
-                    <div key={currency.code} className="text-gray-700">
+                    <div key={currency.code} className="text-muted">
                       <span className="font-semibold">{currency.code}:</span>{' '}
-                      {formatCurrency(
+                      {ledgerMoney(
                         convertCurrency(
                           parseFloat(formData.balance) || 0,
                           formData.currency,
@@ -426,28 +391,32 @@ export default function AccountsPage() {
           )}
 
           <Input
-            label="Institution (Optional)"
+            label="Institusi (opsional)"
             value={formData.institution}
             onChange={(e) => setFormData({ ...formData, institution: e.target.value })}
-            placeholder="e.g., Chase Bank"
+            placeholder="Misalnya, Bank Mandiri"
           />
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Notes (Optional)
+            <label className="block text-sm font-medium text-muted mb-1">
+              Catatan (opsional)
             </label>
             <textarea
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full px-3 py-2 border border-field rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
               rows={3}
               value={formData.notes}
               onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-              placeholder="Additional notes..."
+              placeholder="Tulis catatan…"
             />
           </div>
 
+          <label className="flex min-h-11 items-center gap-2 text-sm">
+            <input type="checkbox" checked={formData.hidden} onChange={e => setFormData({ ...formData, hidden: e.target.checked })} />
+            Sembunyikan rekening
+          </label>
           <div className="flex space-x-3 pt-4">
             <Button type="submit" variant="primary" className="flex-1">
-              {editingAccount ? 'Update Account' : 'Add Account'}
+              {editingAccount ? 'Simpan rekening' : 'Tambah rekening'}
             </Button>
             <Button
               type="button"
@@ -455,7 +424,7 @@ export default function AccountsPage() {
               className="flex-1"
               onClick={() => setIsModalOpen(false)}
             >
-              Cancel
+              Batal
             </Button>
           </div>
         </form>

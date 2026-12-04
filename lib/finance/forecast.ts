@@ -70,8 +70,8 @@ export function forecastCashflow(
   }
 
   // Generate scenarios
-  const optimisticNet = avgDailyNet * 1.2;
-  const pessimisticNet = avgDailyNet * 0.8;
+  const optimisticNet = avgDailyNet + Math.abs(avgDailyNet) * 0.2;
+  const pessimisticNet = avgDailyNet - Math.abs(avgDailyNet) * 0.2;
 
   const summary: ForecastSummary = {
     starting_balance: currentBalance,

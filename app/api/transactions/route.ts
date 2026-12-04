@@ -1,20 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient, getAuthUser } from '@/lib/db-server';
-import { handleApiError, parseBody, parseQuery } from '@/lib/api';
+import { ApiError, handleApiError, parseBody, parseQuery } from '@/lib/api';
 import { transactionInputSchema, transactionQuerySchema } from '@/lib/validation';
+import { checkTransactionReferences } from '@/lib/finance/transaction-references';
 
 export async function GET(req: NextRequest) {
   try {
     const supabase = createServerClient();
     const user = await getAuthUser(supabase);
 
-    const { account_id: accountId, from, to, limit } = parseQuery(req, transactionQuerySchema);
+    const { account_id: accountId, from, to, before, after_date, after_id, category, search, kind, actual, limit } = parseQuery(req, transactionQuerySchema);
 
     let query = supabase
       .from('transactions')
       .select('*, accounts!transactions_account_id_fkey(name)')
       .eq('user_id', user.id)
       .order('occurred_at', { ascending: false })
+      .order('id', { ascending: false })
       .limit(limit);
 
     if (accountId) {
@@ -27,6 +29,20 @@ export async function GET(req: NextRequest) {
 
     if (to) {
       query = query.lte('occurred_at', to);
+    }
+
+    if (actual === 'true') query = query.lte('occurred_at', new Date().toISOString());
+    if (before) query = query.lt('occurred_at', before);
+    if (Boolean(after_date) !== Boolean(after_id)) throw new ApiError(400, 'Posisi halaman tidak valid.');
+    if (after_date && after_id) {
+      query = query.or(`occurred_at.lt.${after_date},and(occurred_at.eq.${after_date},id.lt.${after_id})`);
+    }
+    if (category) query = query.eq('category', category);
+    if (search) query = query.ilike('description', `%${search}%`);
+    if (kind === 'transfer') query = query.or('is_transfer.is.true,transfer_transaction_id.not.is.null');
+    if (kind === 'income' || kind === 'expense') {
+      query = query.or('is_transfer.is.false,is_transfer.is.null').is('transfer_transaction_id', null);
+      query = kind === 'income' ? query.gte('amount', 0) : query.lt('amount', 0);
     }
 
     const { data: rawTransactions, error } = await query;
@@ -48,9 +64,12 @@ export async function GET(req: NextRequest) {
       currency: tx.currency,
       occurred_at: tx.occurred_at,
       created_at: tx.created_at,
+      budget_id: tx.budget_id,
+      is_transfer: tx.is_transfer,
+      transfer_transaction_id: tx.transfer_transaction_id,
     }));
 
-    return NextResponse.json({ transactions }, { status: 200 });
+    return NextResponse.json({ transactions }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {
     return handleApiError(error);
   }
@@ -61,6 +80,7 @@ export async function POST(req: NextRequest) {
     const supabase = createServerClient();
     const user = await getAuthUser(supabase);
     const body = await parseBody(req, transactionInputSchema);
+    await checkTransactionReferences(supabase, user.id, body);
 
     // Insert transaction
     const { data: transaction, error } = await supabase
