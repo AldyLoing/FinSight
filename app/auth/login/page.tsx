@@ -27,7 +27,7 @@ export default function LoginPage() {
 
       if (error) throw error;
 
-      window.location.href = '/dashboard';
+      window.location.href = '/today';
     } catch (err) {
       setError(err instanceof Error && err.message === 'Invalid login credentials'
         ? 'Email atau kata sandi salah.'

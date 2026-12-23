@@ -133,7 +133,7 @@ function Dashboard() {
 
   return <DashboardFrame>
     <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-      <h1 className="page-title">Ringkasan</h1>
+      <h1 className="page-title">Uang</h1>
       <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
         <input aria-label="Bulan ringkasan" className="field min-w-0 flex-1 sm:w-48" type="month" value={month} max={monthDefault || undefined}
           onChange={event => { if (monthPattern.test(event.target.value)) window.history.pushState(null, '', '?month=' + event.target.value); }} />
@@ -151,12 +151,12 @@ function Dashboard() {
         </p>
         {accountsError ? <p className="text-sm" role="alert">{accountsError} <button onClick={retry} className="underline">Coba lagi</button></p>
           : accounts && balance === null ? <p className="text-sm">Kurs saldo belum tersedia.</p> : null}
-        {summary?.rateStatus === 'fallback' && balance !== null && <p className="text-xs text-[#dce8d4]">Perkiraan kurs</p>}
-        {!!accounts?.length && <button className="inline-flex min-h-11 items-center gap-1 text-xs text-[#dce8d4] underline-offset-4 hover:underline" onClick={() => setShowBalance(true)}>
+        {summary?.rateStatus === 'fallback' && balance !== null && <p className="text-xs text-white/80">Perkiraan kurs</p>}
+        {!!accounts?.length && <button className="inline-flex min-h-11 items-center gap-1 text-xs text-white/80 underline-offset-4 hover:underline" onClick={() => setShowBalance(true)}>
           Detail saldo <ArrowRight size={14} aria-hidden />
         </button>}
       </div>
-      <BookOpen aria-hidden size={82} strokeWidth={1.05} className="w-12 shrink-0 rotate-[-10deg] text-[#c1d5bb] sm:w-20" />
+      <BookOpen aria-hidden size={82} strokeWidth={1.05} className="w-12 shrink-0 rotate-[-10deg] text-lime sm:w-20" />
     </section>
     {record('w-full lg:!hidden')}
     {formError && <p className="error-message" role="alert">{formError}</p>}

@@ -8,9 +8,9 @@ export default function Home() {
       <Brand /><Link className="inline-flex min-h-11 items-center px-3 font-semibold text-accent" href="/auth/login">Masuk</Link>
     </header>
     <section className="my-auto max-w-2xl py-20">
-      <h1 className="text-5xl font-bold leading-tight sm:text-7xl">Buku Kas Modern</h1>
-      <p className="my-6 max-w-md text-lg text-muted">Catat transaksi, pantau anggaran, dan lihat ke mana uang Anda mengalir.</p>
-      <Link href="/dashboard" className="action">Buka ringkasan <ArrowRight size={18} aria-hidden /></Link>
+      <h1 className="text-5xl font-bold leading-tight sm:text-7xl">Satu tempat untuk hari-harimu</h1>
+      <p className="my-6 max-w-md text-lg text-muted">Latihan, kebiasaan, tugas, catatan tubuh, dan keuangan.</p>
+      <Link href="/today" className="action">Buka hari ini <ArrowRight size={18} aria-hidden /></Link>
     </section>
   </main>;
 }

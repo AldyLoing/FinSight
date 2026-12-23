@@ -18,6 +18,14 @@
 
 ---
 
+## 🏋️ Pelacak aktivitas (Gym, Rutin, Tubuh)
+
+Selain keuangan, FinSight mencatat latihan per set, kebiasaan, tugas, berat badan, tidur, air, dan makan.
+
+**Wajib sekali:** buka Supabase → SQL Editor, tempel isi [`scripts/supabase/life.sql`](scripts/supabase/life.sql), lalu Run. Skrip hanya menambah tabel baru (dengan RLS) dan aman dijalankan ulang.
+
+---
+
 ## 🎯 Project Overview
 
 FinSight is a **production-ready personal finance intelligence platform** that empowers individuals to understand, optimize, and control their financial health. Built with modern web technologies and AI-powered insights, FinSight transforms raw financial data into actionable intelligence.

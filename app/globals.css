@@ -4,34 +4,42 @@
 
 :root {
   color-scheme: light;
-  --paper: #faf7f0;
-  --surface: #fffcf6;
-  --ink: #20251f;
-  --muted: #505a50;
-  --line: #d9d4c9;
-  --accent: #17452e;
-  --sage: #dce8d4;
-  --warning: #fff0cd;
-  --warning-ink: #624400;
-  --danger: #9c382e;
-  --danger-surface: #fae5df;
-  --field-line: #858a7e;
+  --paper: #f1f2ee;
+  --surface: #ffffff;
+  --ink: #111318;
+  --muted: #555b66;
+  --line: #e0e2dc;
+  --accent: #111318;
+  --sage: #e4f6b4;
+  --warning: #ffe1cf;
+  --warning-ink: #6f2900;
+  --danger: #a12b1f;
+  --danger-surface: #fbe4e0;
+  --field-line: #81868f;
+  --strong: #111318;
+  --strong-hover: #2a2e37;
+  --gym: #ffe1cf;
+  --gym-ink: #5a2300;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --paper: #17201b;
-    --surface: #202b23;
-    --ink: #f3f2ea;
-    --muted: #c0cbbd;
-    --line: #465447;
-    --accent: #a6d5ae;
-    --sage: #2e4636;
-    --warning: #42341d;
-    --warning-ink: #ffdea0;
+    --paper: #101216;
+    --surface: #1a1d23;
+    --ink: #f3f4f0;
+    --muted: #b9bec8;
+    --line: #333842;
+    --accent: #c9f26b;
+    --sage: #313d1b;
+    --warning: #47301f;
+    --warning-ink: #ffd2b5;
     --danger: #ffb4a7;
     --danger-surface: #4b2b26;
-    --field-line: #879785;
+    --field-line: #858c99;
+    --strong: #2b303a;
+    --strong-hover: #3a404c;
+    --gym: #3d2a1f;
+    --gym-ink: #ffdcc5;
   }
 }
 @layer base {
@@ -55,14 +63,21 @@
   }
 }
 @layer components {
+  .hero { @apply rounded-2xl bg-pine p-5 text-white; }
+  .progress { @apply h-2 w-full appearance-none overflow-hidden rounded-full; background: rgb(255 255 255 / 20%); }
+  .progress::-webkit-progress-bar { background: transparent; }
+  .progress::-webkit-progress-value { @apply bg-lime; }
+  .progress::-moz-progress-bar { @apply bg-lime; }
+  .icon-button { @apply grid h-11 w-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-sage hover:text-ink; }
+  .step-button { @apply h-11 flex-1 rounded-lg bg-sage text-xl font-bold disabled:opacity-40; }
   .action { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-pine px-4 py-2 font-semibold text-white transition-colors duration-150 hover:bg-pine-hover; }
   .field { @apply w-full rounded-lg border border-field px-3 py-2 text-base text-ink; }
-  .panel { @apply min-w-0 rounded-xl border border-line bg-surface p-4 sm:p-5; }
+  .panel { @apply min-w-0 rounded-2xl border border-line bg-surface p-4 sm:p-5; }
   .page-title { @apply text-[28px] leading-tight font-bold lg:text-4xl; }
   .section-title { @apply text-xl font-bold; }
   .error-message { @apply rounded-lg bg-danger-surface p-3 text-sm text-danger; }
   .ledger-dialog[open] { animation: enter-dialog 160ms ease-out; }
-  .ledger-dialog::backdrop { background: rgb(16 27 20 / 55%); }
+  .ledger-dialog::backdrop { background: rgb(10 12 16 / 60%); }
 }
 @keyframes enter-dialog { from { opacity: 0; transform: translateY(10px); } }
 @media (prefers-reduced-motion: reduce) {

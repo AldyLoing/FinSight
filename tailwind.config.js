@@ -7,6 +7,7 @@ module.exports = {
   ],
   theme: {
     extend: {
+      fontFamily: { serif: ['var(--font-display)', 'sans-serif'] },
       colors: {
         paper: 'var(--paper)',
         surface: 'var(--surface)',
@@ -20,7 +21,9 @@ module.exports = {
         'warning-ink': 'var(--warning-ink)',
         danger: 'var(--danger)',
         'danger-surface': 'var(--danger-surface)',
-        pine: { DEFAULT: '#17452e', hover: '#235b3e' },
+        pine: { DEFAULT: 'var(--strong)', hover: 'var(--strong-hover)' },
+        lime: '#c9f26b',
+        gym: { DEFAULT: 'var(--gym)', ink: 'var(--gym-ink)' },
       },
     },
   },
